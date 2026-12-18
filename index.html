@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daymark</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Daymark">
+<meta name="theme-color" content="#f5f2ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14181a" media="(prefers-color-scheme: dark)">
+<style>
+:root{--bg:#f5f2ea;--card:#fffdf8;--ink:#1d2426;--mute:#6d7678;--line:#e4dfd2;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#14181a;--card:#1d2325;--ink:#eef0ec;--mute:#98a3a4;--line:#2d3537}}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 96px);max-width:560px;margin:auto}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;touch-action:manipulation}
+header{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:16px}
+h1{font-size:28px;letter-spacing:-.02em}h2{font-size:20px;overflow-wrap:anywhere}
+small,.mute{color:var(--mute);font-size:13px}
+.icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);font-size:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
+.top{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.name{flex:1;min-width:0;text-align:left}.name b{display:block;overflow-wrap:anywhere}
+.check{width:48px;height:48px;border-radius:50%;border:2px solid var(--c);font-size:22px;font-weight:700;color:transparent;flex:none}
+.check[aria-pressed=true]{background:var(--c);color:#fff}
+.grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);gap:3px;width:100%;padding:0}
+.grid i{aspect-ratio:1;border-radius:3px;background:color-mix(in srgb,var(--c) 16%,transparent)}
+.grid i.on{background:var(--c)}.grid i.future{visibility:hidden}
+.primary{background:var(--ink);color:var(--bg);border-radius:14px;padding:14px 22px;font-weight:600}
+#add{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 20px);box-shadow:0 6px 20px #0004;white-space:nowrap}
+#empty{text-align:center;padding:64px 16px}
+#overlay{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-end;justify-content:center;z-index:2}
+#sheet{background:var(--card);width:100%;max-width:560px;max-height:92dvh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 20px)}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:12px 0}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center;margin:12px 0}
+.stats div{border:1px solid var(--line);border-radius:12px;padding:8px 2px}.stats b{display:block;font-size:20px}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center}
+.cal button{aspect-ratio:1;border-radius:10px;background:color-mix(in srgb,var(--c) 12%,transparent)}
+.cal button.on{background:var(--c);color:#fff;font-weight:700}
+.cal button:disabled{opacity:.3}
+.cal button.today{outline:2px solid var(--ink)}
+.btn{border:1px solid var(--line);border-radius:12px;padding:12px 16px;flex:1;text-align:center}
+.danger{color:#d64545}
+input[type=text]{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
+.swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin:8px 0 16px}
+.swatches button{aspect-ratio:1;border-radius:50%;background:var(--c)}
+.swatches button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Daymark</h1><small id="date"></small></div>
+  <button class="icon" id="menu" aria-label="Backup and restore">⇅</button>
+</header>
+<main id="list"></main>
+<div id="empty" hidden><h2>No habits yet</h2><p class="mute">Add one and fill in your first square today.</p></div>
+<button class="primary" id="add">+ New habit</button>
+<div id="overlay" hidden><div id="sheet" role="dialog" aria-modal="true"></div></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+<script src="app.js"></script>
+</body>
+</html>
