@@ -10,6 +10,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Daymark">
+<meta name="daymark-build" content="1.3.0">
 <meta name="theme-color" content="#f5f2ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14181a" media="(prefers-color-scheme: dark)">
 <style>
@@ -35,11 +36,18 @@ small,.mute{color:var(--mute);font-size:13px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
 .top{display:flex;gap:12px;align-items:center;margin-bottom:12px}
 .name{flex:1;min-width:0;text-align:left}.name b{display:block;overflow-wrap:anywhere}
-.check{width:48px;height:48px;border-radius:50%;border:2px solid var(--c);font-size:22px;font-weight:700;color:transparent;flex:none}
-.check[aria-pressed=true]{background:var(--c);color:#fff}
+.check{width:48px;height:48px;border-radius:50%;border:2px solid var(--c);font-size:22px;font-weight:700;color:transparent;flex:none;line-height:1;padding:0}
+.check[data-s=done]{background:var(--c);color:#fff}
+.check[data-s=partial]{background:color-mix(in srgb,var(--c) 16%,transparent)}
+.check[data-s=slip]{border-color:var(--bad);color:var(--bad)}
+.check[data-s=pre]{opacity:.4;color:var(--mute);border-color:var(--line)}
+.check.num{color:var(--c);font-size:20px}.check.num.d4{font-size:15px}.check.num.d5{font-size:12px}
 .grid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);gap:3px;width:100%;padding:0}
 .grid i{aspect-ratio:1;border-radius:3px;background:color-mix(in srgb,var(--c) 16%,transparent)}
 .grid i.on{background:var(--c)}.grid i.future{visibility:hidden}
+.grid i.p1{background:color-mix(in srgb,var(--c) 38%,transparent)}.grid i.p2{background:color-mix(in srgb,var(--c) 66%,transparent)}
+.grid i.slip{background:color-mix(in srgb,var(--bad) 60%,transparent)}
+.grid i.pre{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
 .primary{background:var(--ink);color:var(--bg);border-radius:14px;padding:14px 22px;font-weight:600}
 .primary:disabled{opacity:.6}
 #add{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 20px);box-shadow:0 6px 20px #0004;white-space:nowrap}
@@ -53,6 +61,9 @@ small,.mute{color:var(--mute);font-size:13px}
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center}
 .cal button{position:relative;aspect-ratio:1;border-radius:10px;background:color-mix(in srgb,var(--c) 12%,transparent)}
 .cal button.on{background:var(--c);color:#fff;font-weight:700}
+.cal button.p1{background:color-mix(in srgb,var(--c) 38%,transparent)}.cal button.p2{background:color-mix(in srgb,var(--c) 66%,transparent);font-weight:700}
+.cal button.slip{background:color-mix(in srgb,var(--bad) 30%,transparent);box-shadow:inset 0 0 0 2px var(--bad)}
+.cal button.pre{opacity:.45;background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
 .cal button:disabled{opacity:.3}
 .cal button.today{outline:2px solid var(--ink)}
 .cal button.has-note::after{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:currentColor}
@@ -64,13 +75,28 @@ small,.mute{color:var(--mute);font-size:13px}
 .btn:disabled{opacity:.6}
 .toggle{width:100%;border:2px solid var(--c);border-radius:14px;padding:14px;font-weight:600;margin:6px 0 14px}
 .toggle[aria-pressed=true]{background:var(--c);color:#fff}
-input[type=text],input[type=password],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
+input[type=text],input[type=password],input[type=date],input[type=time],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
 textarea{resize:vertical;min-height:120px;margin-bottom:4px}
 .swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin:8px 0 16px}
 .swatches button{aspect-ratio:1;border-radius:50%;background:var(--c)}
 .swatches button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
+.seg{display:flex;gap:3px;border:1px solid var(--line);border-radius:12px;padding:3px;margin:6px 0}
+.seg button{flex:1;padding:10px 6px;border-radius:9px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);font-weight:600}
+.seg button:disabled{opacity:.4}
+.hint{margin:0 0 14px}
+.goal{display:flex;gap:8px;align-items:center}.goal input{flex:1;margin:6px 0}.goal .icon{margin:6px 0}
+.counter{display:flex;gap:12px;align-items:center;justify-content:center;margin:14px 0 6px}
+.counter input[type=text]{width:132px;margin:0;text-align:center;font-size:32px;font-weight:700;padding:10px 8px}
+.counter .icon{width:56px;height:56px;font-size:26px}
+.cnt{color:var(--mute);font-weight:400;font-size:14px;margin-left:6px}
+.btn.sm{flex:none;padding:7px 12px;font-size:14px}
+.ctr{text-align:center}
+.sub{margin:18px 0 6px}.sub h3{margin:0}
 .steps{padding-left:20px;margin:8px 0 12px}.steps li{margin:6px 0}
 .foot{text-align:center;margin-top:18px}
+.days button{padding:10px 0;min-width:0}
+.rem-line{margin:0 0 10px}
 </style>
 </head>
 <body>
@@ -85,8 +111,8 @@ textarea{resize:vertical;min-height:120px;margin-bottom:4px}
 </div>
 <div id="overlay" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"></div></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<script src="data.js?v=1.1.0"></script>
-<script src="sync.js?v=1.1.0"></script>
-<script src="app.js?v=1.1.0"></script>
+<script src="data.js?v=1.3.0"></script>
+<script src="sync.js?v=1.3.0"></script>
+<script src="app.js?v=1.3.0"></script>
 </body>
 </html>

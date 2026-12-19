@@ -188,6 +188,23 @@
       kick(0);
     },
 
+    // The reminder job (in the data repo) saves a small status file on its own branch. Read it with the same token.
+    // Never throws: the result says what was found.
+    async reminderStatus() {
+      if (!cfg) return { kind: 'off' };
+      try {
+        const res = await api('GET', '/repos/' + cfg.repo + '/contents/reminders-state.json?ref=daymark-reminders');
+        if (res.status === 404) return { kind: 'none' };
+        if (!res.ok) return { kind: 'error', msg: httpError(res).message };
+        const j = await res.json();
+        let st = null;
+        try { st = JSON.parse(fromB64(j.content)); } catch (e) { /* reported below */ }
+        const lastRun = st && typeof st === 'object' ? Date.parse(st.lastRun) : NaN;
+        if (!Number.isFinite(lastRun)) return { kind: 'error', msg: 'The status file is not readable.' };
+        return { kind: 'ok', lastRun, ok: st.ok === true, error: typeof st.error === 'string' ? st.error.slice(0, 300) : '', build: typeof st.build === 'string' ? st.build.slice(0, 20) : '' };
+      } catch (e) { return { kind: 'error', msg: e && e.message ? e.message : 'Could not read the reminder status.' }; }
+    },
+
     notifyChange() { if (!cfg) return; dirty = true; changes++; kick(4000); },
     syncNow() { blocked = false; return run(); },
 
