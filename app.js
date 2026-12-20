@@ -8,7 +8,7 @@ if (typeof DM === 'undefined' || typeof Sync === 'undefined' || !document.getEle
 }
 // All sites on username.github.io share storage, so the keys are app-specific.
 const KEY = 'daymark:v2', OLD_KEY = 'daymark:v1';   // KEY keeps its v1.1 name; the format inside is read by version
-const { COLORS, NOTE_MAX, COUNT_MAX, VERSION, key, parseKey, today, stats, visible } = DM;
+const { COLORS, NOTE_MAX, DESC_MAX, COUNT_MAX, VERSION, key, parseKey, today, stats, visible } = DM;
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (d, o) => d.toLocaleDateString(undefined, o);
@@ -281,6 +281,7 @@ function vDetail() {
   sheet.style.setProperty('--c', h.color);
   sheet.innerHTML = `
     <div class="row"><h2 id="sheet-title">${esc(h.name)}</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
+    ${h.desc ? `<p class="mute desc">${esc(h.desc)}</p>` : ''}
     <div class="stats">
       <div><b>${nv(s.current)}</b><small>Streak</small></div><div><b>${nv(s.best)}</b><small>Best</small></div>
       <div><b>${nv(s.total)}</b><small>${h.kind === 'quit' ? 'Clean' : 'Total'}</small></div><div><b>${nv(s.rate + '%')}</b><small>30 days</small></div>
@@ -497,9 +498,9 @@ function vForm() {
   const tk = key(today());
   if (!ui.f) {
     ui.f = h
-      ? { name: h.name, color: h.color, kind: h.kind, since: h.kind === 'quit' ? h.since : tk, track: h.track, goal: String(h.track === 'count' ? DM.goalOn(h, tk) : 2), tap: h.tap,
+      ? { name: h.name, desc: h.desc, color: h.color, kind: h.kind, since: h.kind === 'quit' ? h.since : tk, track: h.track, goal: String(h.track === 'count' ? DM.goalOn(h, tk) : 2), tap: h.tap,
           rem: !!h.rem, remT: h.rem ? h.rem.t : '20:00', remD: h.rem ? h.rem.d : 127, remTz: h.rem ? h.rem.tz : deviceTz() }
-      : { name: '', color: COLORS[visible(state).length % COLORS.length], kind: 'build', since: tk, track: 'yn', goal: '2', tap: 'add',
+      : { name: '', desc: '', color: COLORS[visible(state).length % COLORS.length], kind: 'build', since: tk, track: 'yn', goal: '2', tap: 'add',
           rem: false, remT: '20:00', remD: 127, remTz: deviceTz() };
   }
   const f = ui.f, quit = f.kind === 'quit', cnt = !quit && f.track === 'count';
@@ -510,6 +511,9 @@ function vForm() {
     <div class="row"><h2 id="sheet-title">${h ? 'Edit habit' : 'New habit'}</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
     <form id="f" novalidate><label for="n" class="mute">Name</label>
       <input type="text" id="n" maxlength="60" required autocomplete="off" placeholder="e.g. Read 10 pages">
+      <label for="d" class="mute">Description (optional)</label>
+      <textarea id="d" class="desc-in" maxlength="${DESC_MAX}" rows="2" placeholder="What is this habit for?"></textarea>
+      <small class="mute dcount" id="dcount"></small>
       <span class="mute">Color</span>
       <div class="swatches">${COLORS.map((c, i) => `<button type="button" style="--c:${c}" data-c="${c}" aria-label="Color ${i + 1}" aria-pressed="${c === f.color}"></button>`).join('')}</div>
       <span class="mute" id="kl">Habit type</span>
@@ -539,6 +543,9 @@ function vForm() {
       <button class="primary" style="width:100%">Save</button></form>`;
   $('#n').value = f.name;
   $('#n').oninput = () => { f.name = $('#n').value; };
+  const dcount = () => { $('#dcount').textContent = $('#d').value.length + ' / ' + DESC_MAX; };
+  $('#d').value = f.desc; dcount();
+  $('#d').oninput = () => { f.desc = $('#d').value; dcount(); };
   if (quit) { $('#since').value = f.since; $('#since').onchange = $('#since').oninput = () => { f.since = $('#since').value; }; }
   if (cnt) {
     $('#goal').value = f.goal;
@@ -591,7 +598,7 @@ function vForm() {
     const rem = !quit && f.rem;
     if (rem && !/^([01]\d|2[0-3]):[0-5]\d$/.test(f.remT)) { err('Pick a time for the reminder.'); return; }
     if (rem && !f.remD) { err('Pick at least one day for the reminder.'); return; }
-    const next = { kind: f.kind, since: f.since, track: quit ? 'yn' : f.track, goal: cnt ? Number(f.goal) : 1, tap: f.tap, rem: rem ? { t: f.remT, d: f.remD, tz: f.remTz } : null };
+    const next = { desc: $('#d').value, kind: f.kind, since: f.since, track: quit ? 'yn' : f.track, goal: cnt ? Number(f.goal) : 1, tap: f.tap, rem: rem ? { t: f.remT, d: f.remD, tz: f.remTz } : null };
     if (h) {
       const plan = DM.planChange(h, next);
       if (plan.confirm) { show({ v: 'convert', id: h.id, name, color: f.color, next, plan, f }); return; }

@@ -25,14 +25,14 @@
 // setting and per day, so unchecked days and deleted habits stay that way instead of coming back.
 // merge() never drops anything, which makes it order-independent and safe to repeat.
 (function (root) {
-  const VERSION = '1.5.0', FORMAT = 3, FORMAT_NEW = 4;   // FORMAT: what is written normally. FORMAT_NEW: written only when archive or skip is in use
+  const VERSION = '1.5.1', FORMAT = 3, FORMAT_NEW = 4;   // FORMAT: what is written normally. FORMAT_NEW: written only when archive or skip is in use
   const COLORS = ['#2f8f6b', '#3b7dd8', '#7a5cd0', '#c2528b', '#d6524a', '#d9822b', '#b59a1c', '#4c8c99'];
-  const NOTE_MAX = 500, NAME_MAX = 60, COUNT_MAX = 99999;
+  const NOTE_MAX = 500, NAME_MAX = 60, DESC_MAX = 200, COUNT_MAX = 99999;
   const SINCE_MIN = '2000-01-01', SINCE_MAX = '2099-12-31';
   const SENT = '0000-00-00';                      // "from the beginning" in a goal list
   const FLIP_MAX_DAYS = 3660;                     // most days rewritten when a quit habit becomes a build habit
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/, ID_RE = /^[\w-]{1,40}$/, X_KEY = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
-  const KNOWN = new Set(['id', 'name', 'color', 'ord', 'at', 'del', 'kind', 'since', 'track', 'goals', 'tap', 'rem', 'arch', 'x', 'days']);
+  const KNOWN = new Set(['id', 'name', 'color', 'ord', 'at', 'del', 'kind', 'since', 'track', 'goals', 'tap', 'rem', 'arch', 'desc', 'x', 'days']);
   const DAILY_ID = '_daily';                     // the hidden record that holds the daily-reminder setting
   const REM_T = /^([01]\d|2[0-3]):[0-5]\d$/, REM_TZ = /^(UTC|[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){1,2})$/;
 
@@ -79,6 +79,8 @@
     if (/[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1); // do not cut an emoji in half
     return t;
   };
+  // A description is one plain-text paragraph: line breaks and runs of spaces become single spaces.
+  const cleanDesc = v => typeof v === 'string' ? clip(v.replace(/\s+/g, ' ').trim(), DESC_MAX).trim() : '';
   const cleanGoal = g => { g = Math.floor(Number(g)); return Number.isFinite(g) ? Math.min(COUNT_MAX, Math.max(1, g)) : 1; };
   const cleanD = d => {
     if (d === true) return 1;
@@ -117,6 +119,7 @@
     goals: Array.isArray(o.goals) ? o.goals.map(g => [g[0], g[1]]) : [],
     tap: o.tap === 'total' ? 'total' : 'add',
     arch: o.arch === true && o.del !== true,
+    desc: cleanDesc(o.desc),
     rem: o.kind === 'quit' || o.del === true ? null : cleanRem(o.rem),   // build habits only
     x: o.x && typeof o.x === 'object' ? cloneJSON(o.x) : {},
     days: o.days
@@ -184,6 +187,7 @@
         goals: track === 'count' ? parseGoals(h.goals) : [],
         tap: h.tap === 'total' ? 'total' : 'add',
         arch: h.arch === true && !del,
+        desc: cleanDesc(h.desc),
         rem: cleanRem(h.rem),
         x: pickX(h), days: {}
       });
@@ -221,6 +225,7 @@
       const ext = Object.assign({}, h.x);
       if (h.rem) ext.rem = { t: h.rem.t, d: h.rem.d, tz: h.rem.tz };
       if (h.arch && !h.del) ext.arch = true;           // sorted in with the other extras, like rem
+      if (h.desc) ext.desc = h.desc;                   // older versions keep it as an unknown field and write it in the same place
       const x = {};
       for (const k of Object.keys(ext).sort()) x[k] = ext[k];
       return JSON.stringify({
@@ -238,7 +243,7 @@
   };
   const metaOf = h => ({
     id: h.id, name: h.name, color: h.color, ord: h.ord, at: h.at, del: h.del,
-    kind: h.kind, since: h.since, track: h.track, goals: h.goals, tap: h.tap, rem: h.rem, arch: h.arch, x: h.x
+    kind: h.kind, since: h.since, track: h.track, goals: h.goals, tap: h.tap, rem: h.rem, arch: h.arch, desc: h.desc, x: h.x
   });
 
   function mergeHabit(a, b) {
@@ -341,6 +346,7 @@
       kind, since: kind === 'quit' ? (validSince(o.since) ? o.since : key(today())) : '',
       track, goals: track === 'count' ? [[SENT, cleanGoal(o.goal)]] : [], tap: o.tap === 'total' ? 'total' : 'add',
       rem: kind === 'quit' ? null : cleanRem(o.rem),
+      desc: cleanDesc(o.desc),
       days: {}
     });
     s.habits.push(h);
@@ -357,7 +363,7 @@
     const tap = next.tap === 'total' || next.tap === 'add' ? next.tap : h.tap;
     // a reminder only exists on build habits; "rem" in next (a reminder or null) changes it, otherwise it stays
     const rem = kind === 'quit' ? null : ('rem' in next ? cleanRem(next.rem) : h.rem);
-    return { kind, track, since, goal, tap, rem };
+    return { kind, track, since, goal, tap, rem, desc: 'desc' in next ? cleanDesc(next.desc) : h.desc };
   }
 
   // A new goal applies from today on; earlier days keep the goal they had.
@@ -431,6 +437,7 @@
     if (h.tap !== T.tap) { h.tap = T.tap; changed = true; }
     if (h.rem && !T.rem && T.kind === 'quit') count('remCleared');   // switching to quit removes the reminder
     if (JSON.stringify(h.rem) !== JSON.stringify(T.rem)) { h.rem = T.rem; changed = true; }
+    if (h.desc !== T.desc) { h.desc = T.desc; changed = true; }
     return changed;
   }
 
@@ -453,7 +460,7 @@
     return rep;
   }
 
-  function deleteHabit(h) { h.del = true; h.arch = false; h.name = ''; h.days = {}; h.rem = null; h.at = stamp(); }
+  function deleteHabit(h) { h.del = true; h.arch = false; h.name = ''; h.desc = ''; h.days = {}; h.rem = null; h.at = stamp(); }
 
   // ---- the daily reminder lives in a hidden, already-removed record, so it syncs like any habit and
   // older versions keep it untouched (they treat its setting as an unknown field) ----
@@ -550,7 +557,7 @@
     for (const L of local.habits) {
       const o = out.get(L.id);
       if (!o) {
-        out.set(L.id, L.del ? mergeHabit(L, L) : mkHabit(Object.assign({}, L, { name: '', at: t, del: true, days: {} })));
+        out.set(L.id, L.del ? mergeHabit(L, L) : mkHabit(Object.assign({}, L, { name: '', desc: '', at: t, del: true, days: {} })));
         continue;
       }
       for (const k of Object.keys(L.days)) if (!o.days[k]) o.days[k] = entry(0, '', t);
@@ -559,7 +566,7 @@
   }
 
   const DM = {
-    VERSION, FORMAT, FORMAT_NEW, SINCE_MAX, COLORS, NOTE_MAX, NAME_MAX, COUNT_MAX,
+    VERSION, FORMAT, FORMAT_NEW, SINCE_MAX, COLORS, NOTE_MAX, NAME_MAX, DESC_MAX, COUNT_MAX,
     key, parseKey, validDay, today, addDays, dayNum, relDay,
     blank, normalize, canon, merge, visible, archived, live, stats, dayInfo, isDone, goalOn, notes,
     cleanRem, cleanDaily, getDaily, setDaily, DAILY_ID, addHabit, editHabit, planChange, deleteHabit, moveUp, moveDown, toggleDay, setCount, addOne, setSkip, isSkipped, archiveHabit, restoreHabit, setNote, replaceWith,

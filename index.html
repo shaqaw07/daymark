@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Daymark">
-<meta name="daymark-build" content="1.5.0">
+<meta name="daymark-build" content="1.5.1">
 <meta name="theme-color" content="#f5f2ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14181a" media="(prefers-color-scheme: dark)">
 <style>
@@ -84,6 +84,8 @@ small,.mute{color:var(--mute);font-size:13px}
 .toggle[aria-pressed=true]{background:var(--c);color:#fff}
 input[type=text],input[type=password],input[type=date],input[type=time],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
 textarea{resize:vertical;min-height:120px;margin-bottom:4px}
+.desc-in{min-height:64px;margin-bottom:2px}.dcount{display:block;text-align:right;margin-bottom:12px}
+.desc{margin:-6px 0 8px;line-height:1.4;overflow-wrap:anywhere}
 .swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin:8px 0 16px}
 .swatches button{aspect-ratio:1;border-radius:50%;background:var(--c)}
 .swatches button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:2px}
@@ -125,8 +127,8 @@ textarea{resize:vertical;min-height:120px;margin-bottom:4px}
 </div>
 <div id="overlay" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"></div></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<script src="data.js?v=1.5.0"></script>
-<script src="sync.js?v=1.5.0"></script>
-<script src="app.js?v=1.5.0"></script>
+<script src="data.js?v=1.5.1"></script>
+<script src="sync.js?v=1.5.1"></script>
+<script src="app.js?v=1.5.1"></script>
 </body>
 </html>
