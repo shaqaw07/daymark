@@ -26,6 +26,11 @@ const remText = r => remDays(r.d) + ' at ' + fmtTime(r.t);
 const dailySummary = () => { const d = DM.getDaily(state); return 'Daily reminder: ' + (d && d.on ? 'on, ' + fmtTime(d.t) : 'off') + '.'; };
 const verNum = v => { const [a, b] = String(v).split('.').map(Number); return (a || 0) * 1000 + (b || 0); };   // "1.4.0" -> 1004
 const deviceTz = () => { try { const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return DM.cleanRem({ t: '00:00', d: 1, tz: z }) ? z : 'UTC'; } catch (e) { return 'UTC'; } };
+// A start date shown without the year when it is in the current year, with it otherwise ("Mar 1, 2062").
+const fmtStart = k => { const d = parseKey(k); return fmt(d, d.getFullYear() === today().getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }); };
+const SKIP_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h10"/><path d="M12 6l6 6-6 6"/></svg>';
+// What a sync needs to know to tell that the controls of an open day panel are out of date.
+const sigOf = (h, k) => h.kind + h.track + (DM.isSkipped(h, k) ? 'S' : '') + (h.arch ? 'A' : '');
 const monthOf = k => { const d = parseKey(k); return new Date(d.getFullYear(), d.getMonth(), 1, 12); };
 const monthPrefix = m => m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2, '0');
 const dayTitle = k => fmt(parseKey(k), Object.assign({ weekday: 'long', day: 'numeric', month: 'long' }, parseKey(k).getFullYear() === today().getFullYear() ? {} : { year: 'numeric' }));
@@ -70,7 +75,7 @@ function save() { if (persist()) Sync.notifyChange(); }
 const find = id => state.habits.find(h => h.id === id && !h.del);
 
 // ---------------------------------------------------------------- home screen
-const cellClass = i => i.state === 'done' || i.state === 'clean' ? 'on' : i.state === 'partial' ? (i.level >= 2 ? 'p2' : 'p1') : i.state === 'slip' ? 'slip' : i.state === 'pre' ? 'pre' : '';
+const cellClass = i => i.state === 'done' || i.state === 'clean' ? 'on' : i.state === 'partial' ? (i.level >= 2 ? 'p2' : 'p1') : i.state === 'slip' ? 'slip' : i.state === 'pre' ? 'pre' : i.state === 'skip' ? 'skip' : '';
 
 function grid(h) {
   const weeks = Math.floor((Math.min(document.documentElement.clientWidth, 560) - 62 + 3) / 15);
@@ -83,9 +88,10 @@ function grid(h) {
 
 function subline(h, s, i) {
   if (h.kind === 'quit') {
-    if (h.since > key(today())) return 'Starts ' + fmt(parseKey(h.since), { month: 'short', day: 'numeric' });
+    if (h.since > key(today())) return 'Starts ' + fmtStart(h.since);
     return `${s.current}-day streak · ${pl(s.total, 'clean day')}`;
   }
+  if (i.state === 'skip') return `Skipped today · ${s.current}-day streak`;
   if (h.track === 'count') return `${i.value} of ${i.goal} today · ${s.current}-day streak`;
   return `${s.current}-day streak · ${s.total} total`;
 }
@@ -99,6 +105,7 @@ function checkBtn(h, i) {
     const slip = i.state === 'slip';
     return `<button class="check" data-act="check" data-s="${slip ? 'slip' : 'done'}" aria-label="${nm}: ${slip ? 'slipped today. Tap to undo' : 'clean today. Tap to log a slip'}">${slip ? '✕' : '✓'}</button>`;
   }
+  if (i.state === 'skip') return `<button class="check" data-act="check" data-s="skip" aria-label="${nm}: skipped today. Tap to log it">${SKIP_ICON}</button>`;
   if (h.track === 'count') {
     const left = Math.max(i.goal - i.value, 0);
     return `<button class="check${i.done ? '' : ' num d' + Math.min(String(left).length, 5)}" data-act="check" data-s="${i.done ? 'done' : i.value > 0 ? 'partial' : 'none'}" aria-label="${nm}: ${i.value} of ${i.goal} today${i.done ? ', goal reached' : ', ' + left + ' left'}">${i.done ? '✓' : left}</button>`;
@@ -109,7 +116,12 @@ function checkBtn(h, i) {
 function render() {
   const t = today(), tk = key(t), list = visible(state);
   $('#date').textContent = fmt(t, { weekday: 'short', month: 'short', day: 'numeric' });
+  const nArch = DM.archived(state).length;
   $('#empty').hidden = list.length > 0;
+  $('#emptyh').textContent = nArch ? 'No active habits' : 'No habits yet';
+  $('#emptyp').textContent = nArch ? 'Everything is archived. Restore a habit below, or add a new one.' : 'Add one and fill in your first square today.';
+  $('#archrow').hidden = !nArch;
+  $('#archrow').textContent = `Archived (${nArch}) ›`;
   $('#list').innerHTML = list.map(h => {
     const s = stats(h), i = DM.dayInfo(h, tk);
     return `<section class="card" data-id="${h.id}" style="--c:${h.color}">
@@ -143,6 +155,7 @@ $('#list').onclick = e => {
   else { const t = today(); show({ v: 'detail', id: h.id, month: new Date(t.getFullYear(), t.getMonth(), 1, 12) }); }
 };
 $('#add').onclick = () => show({ v: 'form', id: null });
+$('#archrow').onclick = () => show({ v: 'archived' });
 $('#menu').onclick = () => show({ v: 'backup' });
 
 // ---------------------------------------------------------------- sync status line
@@ -233,8 +246,8 @@ addEventListener('keydown', e => {
 });
 
 // ---- habit detail: stats, month calendar, notes ----
-const noteBtn = (k, text) => `
-  <button class="note" data-day="${k}"><small>${fmt(parseKey(k), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} · ${DM.relDay(k)}</small><span>${esc(text)}</span></button>`;
+const noteBtn = (k, text, dis) => `
+  <button class="note" data-day="${k}" ${dis ? 'disabled' : ''}><small>${fmt(parseKey(k), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })} · ${DM.relDay(k)}</small><span>${esc(text)}</span></button>`;
 
 function stateLabel(i) {
   switch (i.state) {
@@ -243,6 +256,7 @@ function stateLabel(i) {
     case 'slip': return ', slipped';
     case 'partial': return `, ${i.value} of ${i.goal}`;
     case 'pre': return ', before the start date';
+    case 'skip': return ', skipped';
     default: return '';
   }
 }
@@ -251,6 +265,7 @@ function vDetail() {
   const h = find(ui.id);
   if (!h) return closeSheet();
   const s = stats(h), t = today(), m = ui.month, sheet = $('#sheet');
+  const unstarted = h.kind === 'quit' && h.since > key(t), nv = x => (unstarted ? '–' : x);   // a quit habit that has not begun has no numbers yet
   const offset = (m.getDay() + 6) % 7, count = new Date(m.getFullYear(), m.getMonth() + 1, 0).getDate();
   const thisMonth = m.getFullYear() === t.getFullYear() && m.getMonth() === t.getMonth();
   let cells = ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(x => `<small aria-hidden="true">${x}</small>`).join('') + '<span></span>'.repeat(offset);
@@ -258,18 +273,19 @@ function vDetail() {
     const d = new Date(m.getFullYear(), m.getMonth(), n, 12), k = key(d), e = h.days[k], i = DM.dayInfo(h, k);
     const note = !!(e && e.n);
     const label = fmt(d, { day: 'numeric', month: 'long' }) + stateLabel(i) + (note ? ', has a note' : '');
-    cells += `<button data-day="${k}" class="${[cellClass(i), note ? 'has-note' : '', k === key(t) ? 'today' : ''].join(' ').trim()}" aria-label="${esc(label)}" ${d > t ? 'disabled' : ''}>${n}</button>`;
+    cells += `<button data-day="${k}" class="${[cellClass(i), note ? 'has-note' : '', k === key(t) ? 'today' : ''].join(' ').trim()}" aria-label="${esc(label)}" ${d > t || h.arch ? 'disabled' : ''}>${n}</button>`;
   }
-  const hint = h.kind === 'quit' ? 'Tap a day to log a slip or add a note.' : h.track === 'count' ? 'Tap a day to set its count or add a note.' : 'Tap a day to mark it or add a note.';
+  const hint = h.arch ? 'Archived. Restore it to make changes.' : h.kind === 'quit' ? 'Tap a day to log a slip or add a note.' : h.track === 'count' ? 'Tap a day to set its count or add a note.' : 'Tap a day to mark it or add a note.';
   const all = DM.notes(h), inMonth = DM.notes(h, monthPrefix(m)), shown = inMonth.slice(0, 5);
   const order = visible(state), pos = order.indexOf(h), first = pos === 0, last = pos === order.length - 1;
   sheet.style.setProperty('--c', h.color);
   sheet.innerHTML = `
     <div class="row"><h2 id="sheet-title">${esc(h.name)}</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
     <div class="stats">
-      <div><b>${s.current}</b><small>Streak</small></div><div><b>${s.best}</b><small>Best</small></div>
-      <div><b>${s.total}</b><small>${h.kind === 'quit' ? 'Clean' : 'Total'}</small></div><div><b>${s.rate}%</b><small>30 days</small></div>
+      <div><b>${nv(s.current)}</b><small>Streak</small></div><div><b>${nv(s.best)}</b><small>Best</small></div>
+      <div><b>${nv(s.total)}</b><small>${h.kind === 'quit' ? 'Clean' : 'Total'}</small></div><div><b>${nv(s.rate + '%')}</b><small>30 days</small></div>
     </div>
+    ${unstarted ? `<p class="mute">Starts ${esc(fmt(parseKey(h.since), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }))}. Counting begins that day.</p>` : ''}
     ${h.rem ? `<p class="mute rem-line">Reminder: ${esc(remText(h.rem))}</p>` : ''}
     <div class="row"><button class="icon" id="prev" aria-label="Previous month">‹</button>
       <b>${fmt(m, { month: 'long', year: 'numeric' })}</b>
@@ -277,29 +293,55 @@ function vDetail() {
     <div class="cal">${cells}</div>
     <p class="mute">${hint}</p>
     ${all.length ? `<div class="row sub"><h3>Notes<span class="cnt" id="ncount">${inMonth.length}</span></h3><button class="btn sm" id="allnotes">All notes ›</button></div>
-      ${shown.length ? `<div class="notes">${shown.map(x => noteBtn(x.k, x.n)).join('')}</div>` : `<p class="mute">No notes in ${esc(fmt(m, { month: 'long', year: 'numeric' }))}.</p>`}` : ''}
-    <div class="row"><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Delete</button></div>
+      ${shown.length ? `<div class="notes">${shown.map(x => noteBtn(x.k, x.n, h.arch)).join('')}</div>` : `<p class="mute">No notes in ${esc(fmt(m, { month: 'long', year: 'numeric' }))}.</p>`}` : ''}
+    ${h.arch ? `<div class="row"><button class="btn" id="restore">Restore</button><button class="btn danger" id="del">Delete</button></div>`
+      : `<div class="row"><button class="btn" id="edit">Edit</button><button class="btn" id="arch">Archive</button><button class="btn danger" id="del">Delete</button></div>
     <div class="row"><button class="btn" id="up" ${first ? 'disabled' : ''}>Move up</button><button class="btn" id="down" ${last ? 'disabled' : ''}>Move down</button></div>
-    <p class="mute pos" id="pos" role="status">Position ${pos + 1} of ${order.length}</p>`;
+    <p class="mute pos" id="pos" role="status">Position ${pos + 1} of ${order.length}</p>`}`;
   closeBtn();
   $('#prev').onclick = () => { ui.month = new Date(m.getFullYear(), m.getMonth() - 1, 1, 12); draw(false); };
   $('#next').onclick = () => { ui.month = new Date(m.getFullYear(), m.getMonth() + 1, 1, 12); draw(false); };
   sheet.querySelectorAll('[data-day]').forEach(b => b.onclick = () => show({ v: 'day', id: h.id, key: b.dataset.day, month: m }));
   if ($('#allnotes')) $('#allnotes').onclick = () => show({ v: 'notes', id: h.id, month: m });
-  $('#edit').onclick = () => show({ v: 'form', id: h.id });
+  if (h.arch) $('#restore').onclick = () => { DM.restoreHabit(h); save(); render(); closeSheet(); };
+  else {
+    $('#edit').onclick = () => show({ v: 'form', id: h.id });
+    $('#arch').onclick = () => { DM.archiveHabit(h); save(); render(); closeSheet(); };
+  }
   const move = (fn, id, other) => () => {
     if (!fn(state, h)) return;
     save(); render(); draw(false);
     const b = $(id).disabled ? $(other) : $(id);               // the pressed button was redrawn: keep the focus on a working one
     if (b && !b.disabled) b.focus();
   };
-  $('#up').onclick = move(DM.moveUp, '#up', '#down');
-  $('#down').onclick = move(DM.moveDown, '#down', '#up');
+  if (!h.arch) {
+    $('#up').onclick = move(DM.moveUp, '#up', '#down');
+    $('#down').onclick = move(DM.moveDown, '#down', '#up');
+  }
   $('#del').onclick = e => {
     const b = e.currentTarget;
     if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Tap to confirm'; return; }
     DM.deleteHabit(h); save(); render(); closeSheet();
   };
+}
+
+// ---- archived habits: out of the home list and the reminders, history kept ----
+function vArchived() {
+  const list = DM.archived(state);
+  if (!list.length) return closeSheet();
+  const sheet = $('#sheet');
+  sheet.innerHTML = `
+    <div class="row"><h2 id="sheet-title">Archived habits</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
+    <p class="mute">Archived habits keep their history and notes, and send no reminders. Tap a name to look at one.</p>
+    ${list.map(h => { const s = stats(h); return `<div class="arow" data-id="${h.id}" style="--c:${h.color}">
+      <button class="name" data-act="open"><b>${esc(h.name)}</b><small>${esc((h.kind === 'quit' ? pl(s.total, 'clean day') : s.total + ' total') + ' · best ' + s.best)}</small></button>
+      <button class="btn sm" data-act="restore" aria-label="Restore ${esc(h.name)}">Restore</button></div>`; }).join('')}`;
+  closeBtn();
+  sheet.querySelectorAll('.arow').forEach(r => {
+    const h = find(r.dataset.id);
+    r.querySelector('[data-act=open]').onclick = () => show({ v: 'detail', id: h.id, month: new Date(today().getFullYear(), today().getMonth(), 1, 12) });
+    r.querySelector('[data-act=restore]').onclick = () => { DM.restoreHabit(h); save(); render(); draw(false); };
+  });
 }
 
 // ---- every note of one habit, newest first, grouped by month ----
@@ -318,11 +360,14 @@ function vNotes() {
     <div class="row"><button class="icon" id="back" aria-label="Back to calendar">‹</button><h2 id="sheet-title">All notes</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
     <p class="mute">${esc(h.name)}</p>
     ${groups.length ? groups.map(g => `<div class="sub"><h3>${esc(fmt(parseKey(g.p + '-01'), { month: 'long', year: 'numeric' }))}<span class="cnt">${g.items.length}</span></h3></div>
-      <div class="notes">${g.items.map(x => noteBtn(x.k, x.n)).join('')}</div>`).join('') : '<p class="mute">No notes yet.</p>'}`;
+      <div class="notes">${g.items.map(x => noteBtn(x.k, x.n, h.arch)).join('')}</div>`).join('') : '<p class="mute">No notes yet.</p>'}`;
   closeBtn();
   $('#back').onclick = () => show({ v: 'detail', id: h.id, month: ui.month });
   sheet.querySelectorAll('[data-day]').forEach(b => b.onclick = () => show({ v: 'day', id: h.id, key: b.dataset.day, month: ui.month, from: 'notes' }));
 }
+
+// The skip button is only available while the day has nothing recorded (or to take a skip back).
+function paintSkip(c, k) { const b = $('#skip'); if (b) b.disabled = !DM.isSkipped(c, k) && !!c.days[k] && c.days[k].d !== 0; }
 
 // ---- a count: minus, number, plus (used on the home circle's editor and in the day panel) ----
 const counterHTML = () => `
@@ -333,12 +378,13 @@ const counterHTML = () => `
 
 function bindCounter(k) {
   // The id is captured now: the box can fire a blur event while the sheet is closing, when `ui` is already gone.
-  const id = ui.id, inp = $('#cv'), cur = () => { const c = find(id); return c && c.days[k] ? c.days[k].d : 0; };
+  const id = ui.id, inp = $('#cv'), cur = () => { const c = find(id); return c && c.days[k] ? Math.max(c.days[k].d, 0) : 0; };
   const open = () => !!ui && ui.id === id;
   const paint = () => {
     const c = find(id);
     if (!c || !open()) return;
     const i = DM.dayInfo(c, k);
+    paintSkip(c, k);
     if (document.activeElement !== inp) inp.value = i.value;
     $('#cstat').textContent = `Goal ${i.goal} · ` + (i.done ? (i.value > i.goal ? `reached, ${i.value - i.goal} over` : 'reached') : `${i.goal - i.value} left`);
   };
@@ -359,7 +405,7 @@ function bindCounter(k) {
 // ---- the count editor opened from the home circle ----
 function vCount() {
   const h = find(ui.id), sheet = $('#sheet');
-  if (!h || h.kind !== 'build' || h.track !== 'count') return closeSheet();
+  if (!h || h.arch || h.kind !== 'build' || h.track !== 'count') return closeSheet();
   sheet.style.setProperty('--c', h.color);
   sheet.innerHTML = `
     <div class="row"><h2 id="sheet-title">${esc(h.name)}</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
@@ -375,18 +421,20 @@ function vCount() {
 // ---- one day: done / slipped / count, plus a note ----
 function vDay() {
   const h = find(ui.id);
-  if (!h || ui.key > key(today())) return closeSheet();
-  ui.sig = h.kind + h.track;                               // lets a sync tell that the controls below are out of date
+  if (!h || h.arch || ui.key > key(today())) return closeSheet();
+  ui.sig = sigOf(h, ui.key);                               // lets a sync tell that the controls below are out of date
   const e = h.days[ui.key], sheet = $('#sheet'), quit = h.kind === 'quit', cnt = h.kind === 'build' && h.track === 'count';
-  const pre = quit && DM.dayInfo(h, ui.key).state === 'pre';
+  const pre = quit && DM.dayInfo(h, ui.key).state === 'pre', skipped = DM.isSkipped(h, ui.key);
   sheet.style.setProperty('--c', h.color);
   sheet.innerHTML = `
     <div class="row"><button class="icon" id="back" aria-label="Back">‹</button>
       <h2 id="sheet-title">${esc(dayTitle(ui.key))}</h2>
       <button class="icon" id="x" aria-label="Close">✕</button></div>
     <p class="mute">${esc(h.name)}</p>
-    ${cnt ? counterHTML() : `<button class="toggle" id="tg" ${pre ? 'disabled' : ''} aria-label="${quit ? 'Clean day' : 'Done on this day'}"></button>`}
+    ${skipped ? '<p class="mute skipmsg">Skipped. This day does not count toward your total and does not break your streak.</p>'
+      : cnt ? counterHTML() : `<button class="toggle" id="tg" ${pre ? 'disabled' : ''} aria-label="${quit ? 'Clean day' : 'Done on this day'}"></button>`}
     ${pre ? `<p class="mute">This day is before the start date (${esc(fmt(parseKey(h.since), { day: 'numeric', month: 'short', year: 'numeric' }))}), so it is not counted.</p>` : ''}
+    ${quit ? '' : `<button class="btn skipbtn" id="skip">${skipped ? 'Undo skip' : 'Skip this day'}</button>`}
     <label class="mute" for="note">Note</label>
     <textarea id="note" maxlength="${NOTE_MAX}" rows="5" placeholder="How did it go? (optional)"></textarea>
     <div class="row"><small id="count"></small><button class="primary" id="save">Save</button></div>`;
@@ -394,14 +442,16 @@ function vDay() {
   ta.value = e ? e.n : '';
   const count = () => { $('#count').textContent = ta.value.length + ' / ' + NOTE_MAX; };
   count();
-  if (cnt) bindCounter(ui.key);
+  if (skipped) repaint = null;
+  else if (cnt) bindCounter(ui.key);
   else {
     const paint = () => {
       const cur = find(ui.id);
       if (!cur) return;
       const i = DM.dayInfo(cur, ui.key), on = quit ? i.state !== 'slip' : i.done;
       $('#tg').setAttribute('aria-pressed', on);
-      $('#tg').textContent = quit ? (on ? '✓ Clean day' : 'Slipped') : (on ? '✓ Done' : 'Not done');
+      $('#tg').textContent = pre ? 'Not counted' : quit ? (on ? '✓ Clean day' : 'Slipped') : (on ? '✓ Done' : 'Not done');
+      paintSkip(cur, ui.key);
     };
     paint();
     repaint = paint;
@@ -410,6 +460,15 @@ function vDay() {
       if (!cur) return;
       commitNote();
       DM.toggleDay(cur, ui.key); save(); render(); paint();
+    };
+  }
+  if ($('#skip')) {
+    paintSkip(h, ui.key);
+    $('#skip').onclick = () => {
+      const cur = find(ui.id);
+      if (!cur) return;
+      commitNote();
+      if (DM.setSkip(cur, ui.key, !DM.isSkipped(cur, ui.key))) { save(); render(); draw(false); }
     };
   }
   const back = () => {
@@ -457,7 +516,7 @@ function vForm() {
       <div class="seg" role="group" aria-labelledby="kl">${seg('k-build', !quit, 'Build a habit')}${seg('k-quit', quit, 'Quit a habit')}</div>
       <p class="mute hint">${quit ? 'Every day counts as clean unless you log a slip. Your streak is the run of slip-free days.' : 'Mark each day you complete it.'}</p>
       ${quit ? `<label for="since" class="mute">Count clean days from</label>
-        <input type="date" id="since" min="${min}" max="${tk}"><p class="mute hint">Days before this date are not counted.</p>` : ''}
+        <input type="date" id="since" min="${min}" max="${DM.SINCE_MAX}"><p class="mute hint">Days before this date are not counted. Pick a later date to start in the future.</p>` : ''}
       <span class="mute" id="tl">Tracking</span>
       <div class="seg" role="group" aria-labelledby="tl">${seg('t-yn', !cnt, 'Yes / No')}${seg('t-count', cnt, 'Count', quit)}</div>
       <p class="mute hint">${quit ? 'Quit habits are Yes / No only: a day is clean unless you log a slip.' : cnt ? 'Count toward a daily goal: glasses, sets, pages.' : 'Check the day off: done or not done.'}</p>
@@ -527,7 +586,7 @@ function vForm() {
     const err = m => { $('#ferr').textContent = m; };
     const name = $('#n').value.trim();
     if (!name) { err('Give the habit a name.'); $('#n').focus(); return; }
-    if (quit && !(DM.validDay(f.since) && f.since <= tk && (f.since >= min || (h && h.since === f.since)))) { err('Pick a start date within the last 10 years, no later than today.'); return; }
+    if (quit && !(DM.validDay(f.since) && f.since <= DM.SINCE_MAX && (f.since >= min || (h && h.since === f.since)))) { err('Pick a start date no more than 10 years back and no later than 2099.'); return; }
     if (cnt && !(Number(f.goal) >= 1)) { err('Enter a daily goal of 1 or more.'); return; }
     const rem = !quit && f.rem;
     if (rem && !/^([01]\d|2[0-3]):[0-5]\d$/.test(f.remT)) { err('Pick a time for the reminder.'); return; }
@@ -557,8 +616,10 @@ function vConvert() {
   if (p.dropped) lines.push(`${pl(p.dropped, 'partial day')} will lose ${p.dropped === 1 ? 'its count' : 'their counts'}, because yes / no habits only record done or not done.`);
   if (p.to.kind === 'quit' && p.from.kind === 'build') lines.push(`Clean days count from ${newSince}. Earlier days keep their marks but are not counted.`);
   if (p.remCleared) lines.push(`The reminder (${esc(remText(h.rem))}) will be removed, because quit habits have no reminders.`);
+  if (p.skipsCleared) lines.push(`${pl(p.skipsCleared, 'skipped day')} will be cleared, because quit habits have no skipped days.`);
   if (p.cleared) lines.push(`${pl(p.cleared, 'completed day')} from ${newSince} on will be cleared, because they would otherwise count as slips.`);
-  if (p.from.kind === 'quit' && p.to.kind === 'build') lines.push(`${pl(p.cleanToDone || 0, 'clean day')} since ${since} ${bec(p.cleanToDone || 0)} completed ${(p.cleanToDone || 0) === 1 ? 'day' : 'days'}${p.slipsToNot ? `, and ${pl(p.slipsToNot, 'slipped day')} ${bec(p.slipsToNot)} not done` : ''}.`);
+  if (p.from.kind === 'quit' && p.to.kind === 'build' && p.from.since > key(today())) lines.push('This habit has not started yet, so no days change.');
+  else if (p.from.kind === 'quit' && p.to.kind === 'build') lines.push(`${pl(p.cleanToDone || 0, 'clean day')} since ${since} ${bec(p.cleanToDone || 0)} completed ${(p.cleanToDone || 0) === 1 ? 'day' : 'days'}${p.slipsToNot ? `, and ${pl(p.slipsToNot, 'slipped day')} ${bec(p.slipsToNot)} not done` : ''}.`);
   if (p.slipsInRange) lines.push(`${pl(p.slipsInRange, 'marked day')} between ${fmt(parseKey(p.rangeFrom), { day: 'numeric', month: 'short', year: 'numeric' })} and the old start date will now count as slips.`);
   const sheet = $('#sheet');
   sheet.innerHTML = `
@@ -765,7 +826,7 @@ function vReminders() {
     el.className = c; el.textContent = t;
     const r = ui.rs, minor = v => String(v).split('.').slice(0, 2).join('.');
     $('#rver').textContent = r && r.kind === 'ok' && r.build && minor(r.build) !== minor(VERSION)
-      ? 'The reminder files in your repo are from Daymark ' + r.build + ' (this app is ' + VERSION + '). If a reminder looks wrong, replace reminders/remind.js and reminders/data.js with the latest copies.' : '';
+      ? 'The reminder files in your repo are from Daymark ' + r.build + ' (this app is ' + VERSION + '). If a reminder looks wrong (for example for an archived habit or a skipped day), replace reminders/remind.js and reminders/data.js with the latest copies.' : '';
     paintDailyJob();
   };
   const check = () => {
@@ -792,10 +853,10 @@ $('#file').onchange = async e => {
 };
 
 function vConfirm() {
-  const sheet = $('#sheet'), n = visible(ui.imp).length, cur = visible(state).length;
+  const sheet = $('#sheet'), n = DM.live(ui.imp).length, cur = DM.live(state).length, nArch = DM.archived(ui.imp).length;
   sheet.innerHTML = `
     <div class="row"><h2 id="sheet-title">Restore this backup?</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
-    <p><b>${esc(ui.name)}</b> has ${n} habit${n === 1 ? '' : 's'}${n ? ': ' + esc(visible(ui.imp).slice(0, 6).map(h => h.name).join(', ') + (n > 6 ? ', …' : '')) : ''}. You currently have ${cur}.</p>
+    <p><b>${esc(ui.name)}</b> has ${n} habit${n === 1 ? '' : 's'}${n ? ': ' + esc(DM.live(ui.imp).slice(0, 6).map(h => h.name).join(', ') + (n > 6 ? ', …' : '')) : ''}${nArch ? ` (${nArch} archived)` : ''}. You currently have ${cur}.</p>
     <p class="mute">Restoring replaces everything in the app with the backup's contents${Sync.configured() ? ', and the synced copy follows on your next sync' : ''}. Export first if you might want the current data.${DM.getDaily(state) ? ' Your daily reminder setting is not part of a backup and stays as it is.' : ''}</p>
     <div class="row"><button class="btn" id="cancel">Cancel</button><button class="btn danger" id="doit">Replace</button></div>`;
   closeBtn();
@@ -810,7 +871,7 @@ function vConfirm() {
   };
 }
 
-const views = { detail: vDetail, notes: vNotes, count: vCount, day: vDay, form: vForm, convert: vConvert, backup: vBackup, setup: vSetup, reminders: vReminders, confirm: vConfirm };
+const views = { archived: vArchived, detail: vDetail, notes: vNotes, count: vCount, day: vDay, form: vForm, convert: vConvert, backup: vBackup, setup: vSetup, reminders: vReminders, confirm: vConfirm };
 
 // ---------------------------------------------------------------- updates arriving from sync
 function applyFromSync(merged) {
@@ -820,12 +881,12 @@ function applyFromSync(merged) {
   if (!ui) return;
   const h = ui.id ? find(ui.id) : null;
   if (ui.id && !h) { closeSheet(); return; }               // the habit was deleted on another device
-  if (ui.v === 'detail' || ui.v === 'notes') draw(false);
+  if (ui.v === 'detail' || ui.v === 'notes' || ui.v === 'archived') draw(false);
   else if (ui.v === 'reminders') { paintRemList(); refreshDaily(); }
   else if (ui.v === 'backup') { const e = $('#dsum'); if (e) e.textContent = dailySummary(); }
-  else if (ui.v === 'count') { if (h.kind !== 'build' || h.track !== 'count') closeSheet(); else if (repaint) repaint(); }
+  else if (ui.v === 'count') { if (h.arch || h.kind !== 'build' || h.track !== 'count') closeSheet(); else if (repaint) repaint(); }
   else if (ui.v === 'day') {
-    if (ui.sig !== h.kind + h.track) { commitNote(); draw(true); }   // the habit's type changed: rebuild the controls, keep the note
+    if (ui.sig !== sigOf(h, ui.key)) { commitNote(); draw(true); }   // the habit's type changed: rebuild the controls, keep the note
     else if (repaint) repaint();
   }
 }

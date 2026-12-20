@@ -1,5 +1,6 @@
 'use strict';
-// Daymark data model (format v3). Pure functions with no DOM, shared by the app and the tests.
+// Daymark data model (format v3, or v4 when the data uses an archived habit or a skipped day). Pure functions with no DOM,
+// shared by the app, the tests and the reminder job.
 //
 // State:  { v: 3, habits: [ Habit ] }
 // Habit:  { id, name, color, ord, at, del,
@@ -8,6 +9,7 @@
 //           track: 'yn' | 'count',          count habits only apply to build habits
 //           goals: [ [fromDay, goal] ],     count habits only: the goal in force from each date, oldest first
 //           tap:   'add' | 'total',         count habits only: what tapping the home circle does
+//           arch:  true | absent,           archived: hidden from the home list and from reminders, history kept (format 4)
 //           rem:   { t, d, tz } | absent,   build habits only: a daily reminder. t = 'HH:MM' local time,
 //                                           d = weekdays as a bit mask (Sunday = 1 ... Saturday = 64, every day = 127),
 //                                           tz = IANA time zone. Sent by the reminder job in the data repo, not by the app.
@@ -17,19 +19,20 @@
 //           yes/no build habit  d = 1 done, 0 not done
 //           quit habit          d = 1 slipped, 0 clean
 //           count habit         d = how many, done when d >= the goal for that day
+//           build habit         d = -1 means the day was skipped: it does not count and does not break a streak (format 4)
 //
 // Every change carries a timestamp ("at"). Merging two copies keeps the newer change per habit
 // setting and per day, so unchecked days and deleted habits stay that way instead of coming back.
 // merge() never drops anything, which makes it order-independent and safe to repeat.
 (function (root) {
-  const VERSION = '1.4.1', FORMAT = 3;
+  const VERSION = '1.5.0', FORMAT = 3, FORMAT_NEW = 4;   // FORMAT: what is written normally. FORMAT_NEW: written only when archive or skip is in use
   const COLORS = ['#2f8f6b', '#3b7dd8', '#7a5cd0', '#c2528b', '#d6524a', '#d9822b', '#b59a1c', '#4c8c99'];
   const NOTE_MAX = 500, NAME_MAX = 60, COUNT_MAX = 99999;
   const SINCE_MIN = '2000-01-01', SINCE_MAX = '2099-12-31';
   const SENT = '0000-00-00';                      // "from the beginning" in a goal list
   const FLIP_MAX_DAYS = 3660;                     // most days rewritten when a quit habit becomes a build habit
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/, ID_RE = /^[\w-]{1,40}$/, X_KEY = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
-  const KNOWN = new Set(['id', 'name', 'color', 'ord', 'at', 'del', 'kind', 'since', 'track', 'goals', 'tap', 'rem', 'x', 'days']);
+  const KNOWN = new Set(['id', 'name', 'color', 'ord', 'at', 'del', 'kind', 'since', 'track', 'goals', 'tap', 'rem', 'arch', 'x', 'days']);
   const DAILY_ID = '_daily';                     // the hidden record that holds the daily-reminder setting
   const REM_T = /^([01]\d|2[0-3]):[0-5]\d$/, REM_TZ = /^(UTC|[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){1,2})$/;
 
@@ -82,6 +85,8 @@
     if (typeof d !== 'number' || !Number.isFinite(d)) return 0;
     return Math.min(COUNT_MAX, Math.max(0, Math.floor(d)));
   };
+  const SKIP = -1;                                // a skipped day (build habits only)
+  const cleanDay = d => (d === SKIP ? SKIP : cleanD(d));
 
   // A reminder is kept only if every part is valid; anything else means "no reminder".
   // Key order is fixed (t, d, tz): the file text must be the same on every device and every version.
@@ -111,19 +116,20 @@
     track: o.track === 'count' ? 'count' : 'yn',
     goals: Array.isArray(o.goals) ? o.goals.map(g => [g[0], g[1]]) : [],
     tap: o.tap === 'total' ? 'total' : 'add',
+    arch: o.arch === true && o.del !== true,
     rem: o.kind === 'quit' || o.del === true ? null : cleanRem(o.rem),   // build habits only
     x: o.x && typeof o.x === 'object' ? cloneJSON(o.x) : {},
     days: o.days
   });
   const blank = () => ({ v: FORMAT, habits: [] });
 
-  // ---- reading data (accepts v1, v2 and v3 files; rejects anything newer) ----
+  // ---- reading data (accepts v1 to v4 files; rejects anything newer) ----
   function normEntry(e) {
     let d, n, at;
     if (Array.isArray(e)) [d, n, at] = e;
     else if (e && typeof e === 'object') ({ d, n, at } = e);
     else return null;
-    return entry(cleanD(d), typeof n === 'string' ? clip(n, NOTE_MAX) : '', cleanAt(at));
+    return entry(cleanDay(d), typeof n === 'string' ? clip(n, NOTE_MAX) : '', cleanAt(at));
   }
 
   function parseGoals(raw) {
@@ -153,8 +159,8 @@
 
   function normalize(raw) {
     if (!raw || typeof raw !== 'object' || !Array.isArray(raw.habits)) throw new Error('This is not a Daymark file.');
-    if (raw.v !== undefined && raw.v !== 1 && raw.v !== 2 && raw.v !== 3) {
-      const newer = typeof raw.v === 'number' && raw.v > FORMAT;
+    if (raw.v !== undefined && raw.v !== 1 && raw.v !== 2 && raw.v !== 3 && raw.v !== 4) {
+      const newer = typeof raw.v === 'number' && raw.v > FORMAT_NEW;
       const e = new Error(newer ? 'This file was made by a newer version of Daymark. Update the app first.' : 'This is not a Daymark file.');
       e.code = newer ? 'newer' : 'invalid';
       throw e;
@@ -177,6 +183,7 @@
         track,
         goals: track === 'count' ? parseGoals(h.goals) : [],
         tap: h.tap === 'total' ? 'total' : 'add',
+        arch: h.arch === true && !del,
         rem: cleanRem(h.rem),
         x: pickX(h), days: {}
       });
@@ -186,7 +193,8 @@
         for (const [k, e] of Object.entries(h.days)) {
           if (!validDay(k)) continue;
           const ne = normEntry(e);
-          if (ne) nh.days[k] = ne;
+          if (ne) { if (ne.d < 0 && kind === 'quit') ne.d = 0; nh.days[k] = ne; }   // quit habits have no skipped days
+
         }
       }
       map.set(nh.id, map.has(nh.id) ? mergeHabit(map.get(nh.id), nh) : nh);
@@ -197,15 +205,22 @@
   }
 
   // ---- writing data: one habit per line, fixed order, so equal data is equal text ----
+  // Skipped days only exist on live build habits. Anywhere else a stray -1 is written as 0.
+  const skipsHere = h => h.kind === 'build' && !h.del;
+  // Archive and skip are the only things older versions would misread, so only they raise the format number:
+  // data that uses neither is written exactly as before (format 3, same text).
+  const needsNew = s => s.habits.some(h => !h.del && (h.arch || (skipsHere(h) && Object.values(h.days).some(e => e.d < 0))));
   function canon(s) {
     const hs = [...s.habits].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const lines = hs.map(h => {
       const days = {};
-      for (const k of Object.keys(h.days).sort()) { const e = h.days[k]; days[k] = [e.d, e.n, e.at]; }
+      const keep = skipsHere(h);
+      for (const k of Object.keys(h.days).sort()) { const e = h.days[k]; days[k] = [e.d < 0 && !keep ? 0 : e.d, e.n, e.at]; }
       // v1.2 keeps a reminder as an "unknown" field and writes those sorted by name, so we do the same:
       // then a v1.2 device and a v1.3 device produce identical text and never rewrite each other's file.
       const ext = Object.assign({}, h.x);
       if (h.rem) ext.rem = { t: h.rem.t, d: h.rem.d, tz: h.rem.tz };
+      if (h.arch && !h.del) ext.arch = true;           // sorted in with the other extras, like rem
       const x = {};
       for (const k of Object.keys(ext).sort()) x[k] = ext[k];
       return JSON.stringify({
@@ -213,7 +228,7 @@
         kind: h.kind, since: h.since, track: h.track, goals: h.goals, tap: h.tap, ...x, days
       });
     });
-    return '{"app":"daymark","v":' + FORMAT + ',"habits":[\n' + lines.join(',\n') + '\n]}\n';
+    return '{"app":"daymark","v":' + (needsNew(s) ? FORMAT_NEW : FORMAT) + ',"habits":[\n' + lines.join(',\n') + '\n]}\n';
   }
 
   // ---- merging ----
@@ -223,7 +238,7 @@
   };
   const metaOf = h => ({
     id: h.id, name: h.name, color: h.color, ord: h.ord, at: h.at, del: h.del,
-    kind: h.kind, since: h.since, track: h.track, goals: h.goals, tap: h.tap, rem: h.rem, x: h.x
+    kind: h.kind, since: h.since, track: h.track, goals: h.goals, tap: h.tap, rem: h.rem, arch: h.arch, x: h.x
   });
 
   function mergeHabit(a, b) {
@@ -245,7 +260,9 @@
 
   // ---- reading helpers ----
   const byOrd = (a, b) => (a.ord - b.ord) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  const visible = s => s.habits.filter(h => !h.del).sort(byOrd);
+  const visible = s => s.habits.filter(h => !h.del && !h.arch).sort(byOrd);          // active habits: the home list
+  const archived = s => s.habits.filter(h => !h.del && h.arch).sort(byOrd);
+  const live = s => s.habits.filter(h => !h.del).sort(byOrd);                         // active and archived
 
   // The goal in force on a day (count habits); 1 for everything else.
   function goalOn(h, k) {
@@ -255,7 +272,7 @@
     return g;
   }
 
-  // What one day looks like. state: done | clean | partial | none | slip | pre.
+  // What one day looks like. state: done | clean | partial | none | slip | pre | skip.
   // level (for shading): 0 nothing, 1 under half the goal, 2 half or more, 3 done.
   function dayInfo(h, k) {
     const e = h.days[k], v = e ? e.d : 0;
@@ -263,6 +280,7 @@
       if (h.since && k < h.since) return { state: 'pre', value: v, goal: 1, done: false, level: 0 };
       return v >= 1 ? { state: 'slip', value: v, goal: 1, done: false, level: 0 } : { state: 'clean', value: 0, goal: 1, done: true, level: 3 };
     }
+    if (v < 0) return { state: 'skip', value: 0, goal: goalOn(h, k), done: false, level: 0 };
     if (h.track === 'count') {
       const g = goalOn(h, k);
       if (v >= g) return { state: 'done', value: v, goal: g, done: true, level: 3 };
@@ -286,17 +304,25 @@
   function stats(h) {
     const t = today();
     if (h.kind === 'quit') return quitStats(h, key(t));
-    const done = new Set(Object.keys(h.days).filter(k => isDone(h, k)));
-    let current = 0, d = done.has(key(t)) ? t : addDays(t, -1);
-    while (done.has(key(d))) { current++; d = addDays(d, -1); }
-    let best = 0, run = 0, prev = '';
-    for (const k of [...done].sort()) {
-      run = prev && key(addDays(parseKey(k), -1)) === prev ? run + 1 : 1;
-      best = Math.max(best, run); prev = k;
+    // A skipped day neither counts nor breaks a streak; the 30-day rate leaves skipped days out.
+    const keys = Object.keys(h.days);
+    const done = new Set(keys.filter(k => isDone(h, k))), skip = new Set(keys.filter(k => h.days[k].d < 0));
+    const tkey = key(t);
+    let current = 0, d = done.has(tkey) || skip.has(tkey) ? t : addDays(t, -1);   // an unmarked today is not a miss yet
+    for (;; d = addDays(d, -1)) {
+      const k = key(d);
+      if (done.has(k)) current++;
+      else if (!skip.has(k)) break;
     }
-    let last30 = 0;
-    for (let i = 0; i < 30; i++) if (done.has(key(addDays(t, -i)))) last30++;
-    return { current, best, total: done.size, rate: Math.round(last30 / 30 * 100) };
+    let best = 0, run = 0, prev = '';
+    for (const k of [...done, ...skip].sort()) {
+      if (prev && dayNum(k) !== dayNum(prev) + 1) run = 0;                    // unmarked days in between end the run
+      if (done.has(k)) { run++; best = Math.max(best, run); }
+      prev = k;
+    }
+    let last30 = 0, skipped30 = 0;
+    for (let i = 0; i < 30; i++) { const k = key(addDays(t, -i)); if (done.has(k)) last30++; else if (skip.has(k)) skipped30++; }
+    return { current, best, total: done.size, rate: skipped30 >= 30 ? 0 : Math.round(last30 / (30 - skipped30) * 100) };
   }
 
   // notes of one habit, newest first; with a "YYYY-MM" prefix only that month's
@@ -354,7 +380,7 @@
     const toYn = () => {
       for (const k of Object.keys(h.days)) {
         const d = h.days[k].d;
-        if (!d) continue;
+        if (!d || d < 0) continue;                    // not done, or skipped: nothing to convert
         const nd = d >= goalOn(h, k) ? 1 : 0;
         count(nd ? 'kept' : 'dropped');
         if (nd !== d) setDay(k, nd);
@@ -369,7 +395,11 @@
       h.track = 'count'; h.goals = [[SENT, g]]; converted = changed = true;
     };
     const toQuit = since => {
-      for (const k of Object.keys(h.days)) if (k >= since && h.days[k].d >= 1) { count('cleared'); setDay(k, 0); }
+      for (const k of Object.keys(h.days)) {
+        const d = h.days[k].d;
+        if (d < 0) { count('skipsCleared'); setDay(k, 0); }             // quit habits have no skipped days
+        else if (k >= since && d >= 1) { count('cleared'); setDay(k, 0); }
+      }
       h.kind = 'quit'; h.since = since; changed = true;
     };
     const toBuild = () => {
@@ -423,7 +453,7 @@
     return rep;
   }
 
-  function deleteHabit(h) { h.del = true; h.name = ''; h.days = {}; h.rem = null; h.at = stamp(); }
+  function deleteHabit(h) { h.del = true; h.arch = false; h.name = ''; h.days = {}; h.rem = null; h.at = stamp(); }
 
   // ---- the daily reminder lives in a hidden, already-removed record, so it syncs like any habit and
   // older versions keep it untouched (they treat its setting as an unknown field) ----
@@ -473,7 +503,33 @@
     h.days[k] = entry(v, e ? e.n : '', stamp());
     return true;
   }
-  const addOne = (h, k) => setCount(h, k, (h.days[k] ? h.days[k].d : 0) + 1);
+  const addOne = (h, k) => setCount(h, k, (h.days[k] ? Math.max(h.days[k].d, 0) : 0) + 1);
+  // Skip a day (or take the skip back). Build habits only. Only a day with nothing recorded can be skipped,
+  // so a done day or a count is never thrown away silently. Returns false when nothing changed.
+  function setSkip(h, k, on = true) {
+    if (h.kind !== 'build') return false;
+    const e = h.days[k], cur = e ? e.d : 0;
+    if (on) {
+      if (cur !== 0) return false;
+      h.days[k] = entry(SKIP, e ? e.n : '', stamp());
+    } else {
+      if (cur >= 0) return false;
+      h.days[k] = entry(0, e ? e.n : '', stamp());
+    }
+    return true;
+  }
+  const isSkipped = (h, k) => h.kind === 'build' && !!h.days[k] && h.days[k].d < 0;
+  // Archive keeps the history, the notes and the reminder setting; the habit just leaves the home list and the reminders.
+  function archiveHabit(h) {
+    if (h.del || h.arch) return false;
+    h.arch = true; h.at = stamp();
+    return true;
+  }
+  function restoreHabit(h) {
+    if (h.del || !h.arch) return false;
+    h.arch = false; h.ord = stamp(); h.at = stamp();         // back at the bottom of the list, like a new habit
+    return true;
+  }
   function setNote(h, k, text) {
     const n = clip(String(text).trim(), NOTE_MAX), e = h.days[k];
     if ((e ? e.n : '') === n) return false;
@@ -488,7 +544,7 @@
     const t = stamp(), out = new Map();
     imp.habits.filter(h => !h.del).sort(byOrd).forEach((h, i) => {
       const days = {};
-      for (const [k, e] of Object.entries(h.days)) if (e.d >= 1 || e.n) days[k] = entry(e.d, e.n, t);
+      for (const [k, e] of Object.entries(h.days)) if (e.d !== 0 || e.n) days[k] = entry(e.d, e.n, t);
       out.set(h.id, mkHabit(Object.assign({}, h, { ord: i, at: t, del: false, days })));
     });
     for (const L of local.habits) {
@@ -503,10 +559,10 @@
   }
 
   const DM = {
-    VERSION, FORMAT, COLORS, NOTE_MAX, NAME_MAX, COUNT_MAX,
+    VERSION, FORMAT, FORMAT_NEW, SINCE_MAX, COLORS, NOTE_MAX, NAME_MAX, COUNT_MAX,
     key, parseKey, validDay, today, addDays, dayNum, relDay,
-    blank, normalize, canon, merge, visible, stats, dayInfo, isDone, goalOn, notes,
-    cleanRem, cleanDaily, getDaily, setDaily, DAILY_ID, addHabit, editHabit, planChange, deleteHabit, moveUp, moveDown, toggleDay, setCount, addOne, setNote, replaceWith,
+    blank, normalize, canon, merge, visible, archived, live, stats, dayInfo, isDone, goalOn, notes,
+    cleanRem, cleanDaily, getDaily, setDaily, DAILY_ID, addHabit, editHabit, planChange, deleteHabit, moveUp, moveDown, toggleDay, setCount, addOne, setSkip, isSkipped, archiveHabit, restoreHabit, setNote, replaceWith,
     _stamp: stamp
   };
   if (typeof module === 'object' && module.exports) module.exports = DM; else root.DM = DM;
