@@ -23,6 +23,8 @@ function remDays(mask) {
   return WEEK.filter(w => mask & (1 << w[2])).map(w => w[1].slice(0, 3)).join(', ');
 }
 const remText = r => remDays(r.d) + ' at ' + fmtTime(r.t);
+const dailySummary = () => { const d = DM.getDaily(state); return 'Daily reminder: ' + (d && d.on ? 'on, ' + fmtTime(d.t) : 'off') + '.'; };
+const verNum = v => { const [a, b] = String(v).split('.').map(Number); return (a || 0) * 1000 + (b || 0); };   // "1.4.0" -> 1004
 const deviceTz = () => { try { const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return DM.cleanRem({ t: '00:00', d: 1, tz: z }) ? z : 'UTC'; } catch (e) { return 'UTC'; } };
 const monthOf = k => { const d = parseKey(k); return new Date(d.getFullYear(), d.getMonth(), 1, 12); };
 const monthPrefix = m => m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2, '0');
@@ -257,7 +259,7 @@ function vDetail() {
   }
   const hint = h.kind === 'quit' ? 'Tap a day to log a slip or add a note.' : h.track === 'count' ? 'Tap a day to set its count or add a note.' : 'Tap a day to mark it or add a note.';
   const all = DM.notes(h), inMonth = DM.notes(h, monthPrefix(m)), shown = inMonth.slice(0, 5);
-  const first = visible(state)[0] === h;
+  const order = visible(state), pos = order.indexOf(h), first = pos === 0, last = pos === order.length - 1;
   sheet.style.setProperty('--c', h.color);
   sheet.innerHTML = `
     <div class="row"><h2 id="sheet-title">${esc(h.name)}</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
@@ -273,14 +275,23 @@ function vDetail() {
     <p class="mute">${hint}</p>
     ${all.length ? `<div class="row sub"><h3>Notes<span class="cnt" id="ncount">${inMonth.length}</span></h3><button class="btn sm" id="allnotes">All notes ›</button></div>
       ${shown.length ? `<div class="notes">${shown.map(x => noteBtn(x.k, x.n)).join('')}</div>` : `<p class="mute">No notes in ${esc(fmt(m, { month: 'long', year: 'numeric' }))}.</p>`}` : ''}
-    <div class="row"><button class="btn" id="edit">Edit</button><button class="btn" id="up" ${first ? 'disabled' : ''}>Move up</button><button class="btn danger" id="del">Delete</button></div>`;
+    <div class="row"><button class="btn" id="edit">Edit</button><button class="btn danger" id="del">Delete</button></div>
+    <div class="row"><button class="btn" id="up" ${first ? 'disabled' : ''}>Move up</button><button class="btn" id="down" ${last ? 'disabled' : ''}>Move down</button></div>
+    <p class="mute pos" id="pos" role="status">Position ${pos + 1} of ${order.length}</p>`;
   closeBtn();
   $('#prev').onclick = () => { ui.month = new Date(m.getFullYear(), m.getMonth() - 1, 1, 12); draw(false); };
   $('#next').onclick = () => { ui.month = new Date(m.getFullYear(), m.getMonth() + 1, 1, 12); draw(false); };
   sheet.querySelectorAll('[data-day]').forEach(b => b.onclick = () => show({ v: 'day', id: h.id, key: b.dataset.day, month: m }));
   if ($('#allnotes')) $('#allnotes').onclick = () => show({ v: 'notes', id: h.id, month: m });
   $('#edit').onclick = () => show({ v: 'form', id: h.id });
-  $('#up').onclick = () => { if (DM.moveUp(state, h)) { save(); render(); draw(false); } };
+  const move = (fn, id, other) => () => {
+    if (!fn(state, h)) return;
+    save(); render(); draw(false);
+    const b = $(id).disabled ? $(other) : $(id);               // the pressed button was redrawn: keep the focus on a working one
+    if (b && !b.disabled) b.focus();
+  };
+  $('#up').onclick = move(DM.moveUp, '#up', '#down');
+  $('#down').onclick = move(DM.moveDown, '#down', '#up');
   $('#del').onclick = e => {
     const b = e.currentTarget;
     if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Tap to confirm'; return; }
@@ -573,6 +584,7 @@ function vBackup() {
       <button class="btn" id="setup" style="width:100%">Set up sync</button>`}
     <h3>Reminders</h3>
     <p class="mute">Get a phone notification for habits you haven’t done yet.</p>
+    <p class="mute" id="dsum">${dailySummary()}</p>
     <button class="btn" id="rems" style="width:100%">Reminders</button>
     <h3>Backup file</h3>
     <p class="mute">Your habits are stored on this device. Export a copy now and then.</p>
@@ -655,9 +667,66 @@ function remStatus(r) {
   return ['', 'Working. Last run ' + when + '.'];
 }
 
+// The habits that have their own reminder (redrawn on its own, so a sync arriving does not disturb the daily controls).
+function paintRemList() {
+  const el = $('#remlist'); if (!el) return;
+  const withRem = visible(state).filter(h => h.rem);
+  el.innerHTML = withRem.length ? `<ul class="steps">${withRem.map(h => `<li><b>${esc(h.name)}</b>: ${esc(remText(h.rem))}</li>`).join('')}</ul>`
+    : '<p class="mute">None yet. Open a habit, tap Edit and choose “Remind me”.</p>';
+}
+
+// The daily reminder: an Off / On switch and a time, saved as soon as they change.
+const dailySay = t => { const m = $('#dmsg'); if (m) m.textContent = t; };
+const dailyStore = v => { if (DM.setDaily(state, v)) { save(); render(); } };
+function paintDailyTz() {
+  const el = $('#dtz'), cur = DM.getDaily(state); if (!el || !cur) return;
+  const dev = deviceTz();
+  el.innerHTML = 'Time zone: ' + esc(cur.tz) + '.' + (cur.tz !== dev ? ` <button type="button" class="btn sm" id="dtzb">Use this device’s (${esc(dev)})</button>` : '');
+  if ($('#dtzb')) $('#dtzb').onclick = () => { dailyStore({ on: true, t: cur.t, tz: dev }); paintDailyTz(); dailySay('Saved.'); };
+}
+function paintDaily() {
+  const box = $('#dbox'); if (!box) return;
+  const d = DM.getDaily(state), on = !!(d && d.on);
+  box.innerHTML = `<p class="mute">One notification a day at the time you choose, saying how many habits are left, or “All done”. Quit habits aren’t counted.</p>
+    <span class="mute" id="dl">Send it every day</span>
+    <div class="seg" role="group" aria-labelledby="dl"><button type="button" id="d-off" aria-pressed="${!on}">Off</button><button type="button" id="d-on" aria-pressed="${on}">On</button></div>
+    ${on ? `<p class="danger hint" id="djob" role="alert"></p>
+      <label for="dt" class="mute">Time</label><input type="time" id="dt">
+      <p class="mute hint" id="dtz"></p>
+      <p class="mute hint" id="dmsg" role="status"></p>` : ''}`;
+  $('#d-on').onclick = () => { if (!on) { dailyStore({ on: true, t: d ? d.t : '21:00', tz: deviceTz() }); paintDaily(); dailySay('Saved.'); } };
+  $('#d-off').onclick = () => { if (on) { dailyStore({ on: false, t: d.t, tz: d.tz }); paintDaily(); } };
+  if (!on) return;
+  $('#dt').value = d.t;
+  $('#dt').onchange = () => {
+    const v = $('#dt').value.slice(0, 5), cur = DM.getDaily(state);
+    if (!DM.cleanDaily({ on: true, t: v, tz: 'UTC' })) { $('#dt').value = cur.t; dailySay('Pick a time for the daily reminder.'); return; }   // a cleared field keeps the old time
+    dailyStore({ on: true, t: v, tz: deviceTz() });
+    paintDailyTz(); dailySay('Saved.');
+  };
+  paintDailyTz(); paintDailyJob();
+}
+// A change arrived from another device: rebuild the control only if the switch itself changed; otherwise
+// update the values in place, so a field the person is typing in is never taken away from them.
+function refreshDaily() {
+  const d = DM.getDaily(state), on = !!(d && d.on);
+  if (!$('#dbox')) return;
+  if (on !== !!$('#dt')) { paintDaily(); return; }
+  if (!on) return;
+  if (document.activeElement !== $('#dt')) $('#dt').value = d.t;
+  paintDailyTz();
+}
+
+// Tell the person when the job's files are too old to send the daily reminder.
+function paintDailyJob() {
+  const el = $('#djob'), r = ui && ui.rs;
+  if (!el) return;
+  el.textContent = r && r.kind === 'ok' && r.build && verNum(r.build) < verNum('1.4')
+    ? 'The reminder files in your repo are from Daymark ' + r.build + ' and can’t send the daily reminder yet. Replace reminders/remind.js and reminders/data.js with the latest copies.' : '';
+}
+
 function vReminders() {
   const sheet = $('#sheet'), on = Sync.configured();
-  const withRem = visible(state).filter(h => h.rem);
   const url = location.origin + location.pathname.replace(/[^/]*$/, '');
   sheet.innerHTML = `
     <div class="row"><button class="icon" id="back" aria-label="Back">‹</button><h2 id="sheet-title">Reminders</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
@@ -665,9 +734,10 @@ function vReminders() {
     <h3>Status</h3>
     ${on ? `<p id="rstat"></p><p id="rver" class="mute"></p><button class="btn sm" id="rchk">Check again</button>`
       : `<p class="mute">Reminders need sync, because the job reads your habits from the data repo.</p><button class="btn" id="rsync" style="width:100%">Set up sync</button>`}
+    <h3>Daily reminder</h3>
+    <div id="dbox"></div>
     <h3>Habits with a reminder</h3>
-    ${withRem.length ? `<ul class="steps">${withRem.map(h => `<li><b>${esc(h.name)}</b>: ${esc(remText(h.rem))}</li>`).join('')}</ul>`
-      : '<p class="mute">None yet. Open a habit, tap Edit and choose “Remind me”.</p>'}
+    <div id="remlist"></div>
     <h3>Set up (once)</h3>
     <ol class="steps">
       <li>On pushover.net, copy your <b>User Key</b> and create an application named Daymark to get an <b>API Token</b>.</li>
@@ -679,6 +749,7 @@ function vReminders() {
     <div class="row"><input type="text" id="aurl" readonly aria-label="Daymark address" style="margin:0;flex:1"><button class="btn sm" id="copy">Copy</button></div>`;
   closeBtn();
   $('#back').onclick = () => show({ v: 'backup' });
+  paintRemList(); paintDaily();
   $('#aurl').value = url;
   $('#copy').onclick = async () => {
     const b = $('#copy');
@@ -692,6 +763,7 @@ function vReminders() {
     const r = ui.rs, minor = v => String(v).split('.').slice(0, 2).join('.');
     $('#rver').textContent = r && r.kind === 'ok' && r.build && minor(r.build) !== minor(VERSION)
       ? 'The reminder files in your repo are from Daymark ' + r.build + ' (this app is ' + VERSION + '). If a reminder looks wrong, replace reminders/remind.js and reminders/data.js with the latest copies.' : '';
+    paintDailyJob();
   };
   const check = () => {
     const mine = ui;
@@ -721,7 +793,7 @@ function vConfirm() {
   sheet.innerHTML = `
     <div class="row"><h2 id="sheet-title">Restore this backup?</h2><button class="icon" id="x" aria-label="Close">✕</button></div>
     <p><b>${esc(ui.name)}</b> has ${n} habit${n === 1 ? '' : 's'}${n ? ': ' + esc(visible(ui.imp).slice(0, 6).map(h => h.name).join(', ') + (n > 6 ? ', …' : '')) : ''}. You currently have ${cur}.</p>
-    <p class="mute">Restoring replaces everything in the app with the backup's contents${Sync.configured() ? ', and the synced copy follows on your next sync' : ''}. Export first if you might want the current data.</p>
+    <p class="mute">Restoring replaces everything in the app with the backup's contents${Sync.configured() ? ', and the synced copy follows on your next sync' : ''}. Export first if you might want the current data.${DM.getDaily(state) ? ' Your daily reminder setting is not part of a backup and stays as it is.' : ''}</p>
     <div class="row"><button class="btn" id="cancel">Cancel</button><button class="btn danger" id="doit">Replace</button></div>`;
   closeBtn();
   $('#cancel').onclick = () => show({ v: 'backup' });
@@ -745,7 +817,9 @@ function applyFromSync(merged) {
   if (!ui) return;
   const h = ui.id ? find(ui.id) : null;
   if (ui.id && !h) { closeSheet(); return; }               // the habit was deleted on another device
-  if (ui.v === 'detail' || ui.v === 'notes' || ui.v === 'reminders') draw(false);
+  if (ui.v === 'detail' || ui.v === 'notes') draw(false);
+  else if (ui.v === 'reminders') { paintRemList(); refreshDaily(); }
+  else if (ui.v === 'backup') { const e = $('#dsum'); if (e) e.textContent = dailySummary(); }
   else if (ui.v === 'count') { if (h.kind !== 'build' || h.track !== 'count') closeSheet(); else if (repaint) repaint(); }
   else if (ui.v === 'day') {
     if (ui.sig !== h.kind + h.track) { commitNote(); draw(true); }   // the habit's type changed: rebuild the controls, keep the note

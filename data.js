@@ -22,7 +22,7 @@
 // setting and per day, so unchecked days and deleted habits stay that way instead of coming back.
 // merge() never drops anything, which makes it order-independent and safe to repeat.
 (function (root) {
-  const VERSION = '1.3.0', FORMAT = 3;
+  const VERSION = '1.4.0', FORMAT = 3;
   const COLORS = ['#2f8f6b', '#3b7dd8', '#7a5cd0', '#c2528b', '#d6524a', '#d9822b', '#b59a1c', '#4c8c99'];
   const NOTE_MAX = 500, NAME_MAX = 60, COUNT_MAX = 99999;
   const SINCE_MIN = '2000-01-01', SINCE_MAX = '2099-12-31';
@@ -30,6 +30,7 @@
   const FLIP_MAX_DAYS = 3660;                     // most days rewritten when a quit habit becomes a build habit
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/, ID_RE = /^[\w-]{1,40}$/, X_KEY = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
   const KNOWN = new Set(['id', 'name', 'color', 'ord', 'at', 'del', 'kind', 'since', 'track', 'goals', 'tap', 'rem', 'x', 'days']);
+  const DAILY_ID = '_daily';                     // the hidden record that holds the daily-reminder setting
   const REM_T = /^([01]\d|2[0-3]):[0-5]\d$/, REM_TZ = /^(UTC|[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){1,2})$/;
 
   // ---- dates (local time; noon avoids daylight-saving edges) ----
@@ -90,6 +91,14 @@
     if (!Number.isInteger(r.d) || r.d < 1 || r.d > 127) return null;
     if (typeof r.tz !== 'string' || r.tz.length > 64 || !REM_TZ.test(r.tz)) return null;
     return { t: r.t, d: r.d, tz: r.tz };
+  }
+
+  // The daily reminder: one switch, a time and a time zone. Anything invalid reads as "not set".
+  function cleanDaily(r) {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+    if (typeof r.on !== 'boolean' || typeof r.t !== 'string' || !REM_T.test(r.t)) return null;
+    if (typeof r.tz !== 'string' || r.tz.length > 64 || !REM_TZ.test(r.tz)) return null;
+    return { on: r.on, t: r.t, tz: r.tz };
   }
 
   const entry = (d, n, at) => ({ d, n, at });
@@ -153,12 +162,13 @@
     const map = new Map();
     raw.habits.forEach((h, i) => {
       if (!h || typeof h !== 'object') return;
-      const legacy = Array.isArray(h.days), del = h.del === true;
+      const legacy = Array.isArray(h.days), id = typeof h.id === 'string' && ID_RE.test(h.id) ? h.id : newId();
+      const del = h.del === true || id === DAILY_ID;       // the settings record can never show up as a habit
       const at = legacy ? 1 : cleanAt(h.at);
       const kind = h.kind === 'quit' ? 'quit' : 'build';
       const track = kind === 'quit' ? 'yn' : (h.track === 'count' ? 'count' : 'yn');
       const nh = mkHabit({
-        id: typeof h.id === 'string' && ID_RE.test(h.id) ? h.id : newId(),
+        id,
         name: del ? '' : (clip(String(h.name == null ? '' : h.name).trim(), NAME_MAX) || 'Habit'),
         color: COLORS.includes(h.color) ? h.color : COLORS[0],
         ord: Number.isFinite(h.ord) ? h.ord : i,
@@ -414,10 +424,40 @@
   }
 
   function deleteHabit(h) { h.del = true; h.name = ''; h.days = {}; h.rem = null; h.at = stamp(); }
+
+  // ---- the daily reminder lives in a hidden, already-removed record, so it syncs like any habit and
+  // older versions keep it untouched (they treat its setting as an unknown field) ----
+  const getDaily = s => {
+    const r = s.habits.find(h => h.id === DAILY_ID);
+    return r ? cleanDaily(r.x.daily) : null;
+  };
+  // Returns false when nothing changed (so no needless change time and no needless sync).
+  function setDaily(s, v) {
+    const next = cleanDaily(v);
+    if (!next) return false;
+    let r = s.habits.find(h => h.id === DAILY_ID);
+    const cur = r ? cleanDaily(r.x.daily) : null;
+    if (cur && cur.on === next.on && cur.t === next.t && cur.tz === next.tz) return false;
+    if (!r && !next.on) return false;                    // nothing stored and nothing to turn off
+    if (!r) {
+      r = mkHabit({ id: DAILY_ID, name: '', color: COLORS[0], ord: 0, at: 0, del: true, kind: 'build', since: '', track: 'yn', goals: [], tap: 'add', days: {} });
+      s.habits.push(r);
+    }
+    r.x = Object.assign({}, r.x, { daily: next });
+    r.at = stamp();
+    return true;
+  }
   function moveUp(s, h) {
     const list = visible(s), i = list.indexOf(h);
     if (i < 1) return false;
     list.splice(i, 1); list.splice(i - 1, 0, h);
+    list.forEach((x, j) => { if (x.ord !== j) { x.ord = j; x.at = stamp(); } });
+    return true;
+  }
+  function moveDown(s, h) {
+    const list = visible(s), i = list.indexOf(h);
+    if (i < 0 || i >= list.length - 1) return false;
+    list.splice(i, 1); list.splice(i + 1, 0, h);
     list.forEach((x, j) => { if (x.ord !== j) { x.ord = j; x.at = stamp(); } });
     return true;
   }
@@ -466,7 +506,7 @@
     VERSION, FORMAT, COLORS, NOTE_MAX, NAME_MAX, COUNT_MAX,
     key, parseKey, validDay, today, addDays, dayNum, relDay,
     blank, normalize, canon, merge, visible, stats, dayInfo, isDone, goalOn, notes,
-    cleanRem, addHabit, editHabit, planChange, deleteHabit, moveUp, toggleDay, setCount, addOne, setNote, replaceWith,
+    cleanRem, cleanDaily, getDaily, setDaily, DAILY_ID, addHabit, editHabit, planChange, deleteHabit, moveUp, moveDown, toggleDay, setCount, addOne, setNote, replaceWith,
     _stamp: stamp
   };
   if (typeof module === 'object' && module.exports) module.exports = DM; else root.DM = DM;
