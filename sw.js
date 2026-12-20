@@ -1,8 +1,8 @@
 // Network first (revalidated, so GitHub Pages' 10-minute cache cannot serve a mixed old/new app),
 // with the cached copy as the offline fallback. Bump CACHE and the ?v= numbers together on each release.
-const CACHE = 'daymark-v1.4.0';
+const CACHE = 'daymark-v1.4.1';
 const FILES = [
-  './', 'index.html', 'data.js?v=1.4.0', 'sync.js?v=1.4.0', 'app.js?v=1.4.0',
+  './', 'index.html', 'data.js?v=1.4.1', 'sync.js?v=1.4.1', 'app.js?v=1.4.1',
   'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'
 ];
 self.addEventListener('install', e => {

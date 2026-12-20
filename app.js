@@ -108,7 +108,7 @@ function checkBtn(h, i) {
 
 function render() {
   const t = today(), tk = key(t), list = visible(state);
-  $('#date').textContent = fmt(t, { weekday: 'long', month: 'long', day: 'numeric' });
+  $('#date').textContent = fmt(t, { weekday: 'short', month: 'short', day: 'numeric' });
   $('#empty').hidden = list.length > 0;
   $('#list').innerHTML = list.map(h => {
     const s = stats(h), i = DM.dayInfo(h, tk);
@@ -165,6 +165,9 @@ function renderSyncStatus() {
   const st = Sync.status(), txt = statusLine(st), bad = st.state === 'paused' || st.state === 'error';
   const el = $('#syncstat');
   el.textContent = txt; el.className = bad ? 'bad' : '';
+  const needs = Sync.configured() && st.state === 'paused', mb = $('#menu');   // red dot on the ⇅ button only when you must act
+  mb.querySelector('.dot').hidden = !needs;
+  mb.setAttribute('aria-label', needs ? 'Backup and sync, needs attention' : 'Backup and sync');
   const b = $('#bstat');
   if (b) { b.textContent = txt || 'Not synced yet.'; b.className = bad ? 'danger' : 'mute'; }
 }

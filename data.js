@@ -22,7 +22,7 @@
 // setting and per day, so unchecked days and deleted habits stay that way instead of coming back.
 // merge() never drops anything, which makes it order-independent and safe to repeat.
 (function (root) {
-  const VERSION = '1.4.0', FORMAT = 3;
+  const VERSION = '1.4.1', FORMAT = 3;
   const COLORS = ['#2f8f6b', '#3b7dd8', '#7a5cd0', '#c2528b', '#d6524a', '#d9822b', '#b59a1c', '#4c8c99'];
   const NOTE_MAX = 500, NAME_MAX = 60, COUNT_MAX = 99999;
   const SINCE_MIN = '2000-01-01', SINCE_MAX = '2099-12-31';

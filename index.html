@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Daymark">
-<meta name="daymark-build" content="1.4.0">
+<meta name="daymark-build" content="1.4.1">
 <meta name="theme-color" content="#f5f2ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14181a" media="(prefers-color-scheme: dark)">
 <style>
@@ -18,21 +18,25 @@
 @media(prefers-color-scheme:dark){:root{--bg:#14181a;--card:#1d2325;--ink:#eef0ec;--mute:#98a3a4;--line:#2d3537;--bad:#ef6a6a}}
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 96px);max-width:560px;margin:auto}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,sans-serif;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px);max-width:560px;margin:auto}
 button,input,textarea{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #sheet:focus{outline:none}
-header{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin-bottom:16px}
+html{scroll-padding-top:calc(env(safe-area-inset-top) + 84px)}
+header{position:sticky;top:0;z-index:1;display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;background:var(--bg);border-bottom:1px solid var(--line);margin:calc(-1*(env(safe-area-inset-top) + 16px)) -16px 12px;padding:calc(env(safe-area-inset-top) + 8px) 16px 8px}
+h1{line-height:1.1}header small{display:block}
+@media(max-width:340px){header h1{font-size:24px}}
 h1{font-size:28px;letter-spacing:-.02em}h2{font-size:20px;overflow-wrap:anywhere}
 h3{font-size:15px;margin:20px 0 6px}
 p{margin:6px 0}
 a{color:inherit}
 small,.mute{color:var(--mute);font-size:13px}
 .mute{font-size:14px}
-#syncstat{display:block}#syncstat:empty{display:none}
+#syncstat{display:block;margin:-4px 0 12px}#syncstat:empty{display:none}
 .bad,.danger{color:var(--bad)}
-.icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);font-size:20px;flex:none}
+.icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);font-size:20px;flex:none;position:relative}
+.dot{position:absolute;top:5px;right:5px;width:10px;height:10px;border-radius:50%;background:var(--bad);box-shadow:0 0 0 2px var(--bg)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;margin-bottom:12px}
 .top{display:flex;gap:12px;align-items:center;margin-bottom:12px}
 .name{flex:1;min-width:0;text-align:left}.name b{display:block;overflow-wrap:anywhere}
@@ -50,7 +54,7 @@ small,.mute{color:var(--mute);font-size:13px}
 .grid i.pre{background:transparent;box-shadow:inset 0 0 0 1px var(--line)}
 .primary{background:var(--ink);color:var(--bg);border-radius:14px;padding:14px 22px;font-weight:600}
 .primary:disabled{opacity:.6}
-#add{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 20px);box-shadow:0 6px 20px #0004;white-space:nowrap}
+#add{justify-self:center;height:44px;padding:0 16px;border-radius:12px;font-size:15px;white-space:nowrap}
 #empty{text-align:center;padding:64px 16px}
 #overlay{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-end;justify-content:center;z-index:2}
 #sheet{background:var(--card);width:100%;max-width:560px;max-height:92dvh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 20px)}
@@ -103,17 +107,18 @@ textarea{resize:vertical;min-height:120px;margin-bottom:4px}
 <body>
 <div id="app">
   <header>
-    <div><h1>Daymark</h1><small id="date"></small><small id="syncstat"></small></div>
-    <button class="icon" id="menu" aria-label="Backup and sync">⇅</button>
+    <div><h1>Daymark</h1><small id="date"></small></div>
+    <button class="primary" id="add">+ New habit</button>
+    <button class="icon" id="menu" aria-label="Backup and sync">⇅<span class="dot" aria-hidden="true" hidden></span></button>
   </header>
+  <small id="syncstat"></small>
   <main id="list"></main>
   <div id="empty" hidden><h2>No habits yet</h2><p class="mute">Add one and fill in your first square today.</p></div>
-  <button class="primary" id="add">+ New habit</button>
 </div>
 <div id="overlay" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"></div></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<script src="data.js?v=1.4.0"></script>
-<script src="sync.js?v=1.4.0"></script>
-<script src="app.js?v=1.4.0"></script>
+<script src="data.js?v=1.4.1"></script>
+<script src="sync.js?v=1.4.1"></script>
+<script src="app.js?v=1.4.1"></script>
 </body>
 </html>
