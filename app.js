@@ -74,6 +74,79 @@ function persist() {
 function save() { if (persist()) Sync.notifyChange(); }
 const find = id => state.habits.find(h => h.id === id && !h.del);
 
+// ---------------------------------------------------------------- sound and vibration
+// Two per-device switches, both off by default. They live in their own localStorage keys and nowhere else: not in
+// the habit data, not in a backup, not in sync. Only a tap on a habit's round button on the home screen uses them.
+const FX_KEYS = { sound: 'daymark:sound', vibrate: 'daymark:vibrate' };
+const fx = { sound: false, vibrate: false };
+for (const n in FX_KEYS) { try { fx[n] = localStorage.getItem(FX_KEYS[n]) === '1'; } catch (e) { /* stays off */ } }
+function fxSet(n, on) {
+  fx[n] = on;
+  try { localStorage.setItem(FX_KEYS[n], on ? '1' : '0'); } catch (e) { /* the choice then lasts until the app is closed */ }
+}
+// Each sound is a few sine notes: [hertz, start (s), length (s), volume]. Nothing is downloaded.
+const TONES = {
+  done: [[523.25, 0, 0.1, 0.16], [659.25, 0.075, 0.1, 0.16], [783.99, 0.15, 0.26, 0.16]],   // rising C-E-G
+  tick: [[740, 0, 0.06, 0.07]],                                                              // small and soft
+  slip: [[196, 0, 0.3, 0.17]]                                                                // one low note
+};
+const BUZZ = { done: 18, tick: 8, slip: 30 };
+let audio = null, voice = null;
+function audioCtx() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (audio && audio.state === 'closed') audio = null;
+    if (!audio) audio = new AC();
+    if (audio.state !== 'running') { const p = audio.resume(); if (p && p.catch) p.catch(() => {}); }
+    return audio;
+  } catch (e) { audio = null; return null; }
+}
+// An iPhone app that comes back from the background can be left with audio that makes no sound.
+// So the audio is dropped when the app is hidden and made again, inside the next tap.
+function dropAudio() {
+  voice = null;
+  const a = audio; audio = null;
+  try { if (a && a.close) { const p = a.close(); if (p && p.catch) p.catch(() => {}); } } catch (e) { /* ignore */ }
+}
+function playTone(kind) {
+  const c = audioCtx(); if (!c || !TONES[kind]) return;
+  try {
+    if (voice) {   // one sound at a time: fade the one still playing
+      const t = c.currentTime, g = voice.gain.gain;
+      g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(0, t + 0.02);
+    }
+    const now = c.currentTime, out = c.createGain();
+    out.connect(c.destination);
+    for (const [hz, at, len, vol] of TONES[kind]) {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = hz;
+      g.gain.setValueAtTime(0.0001, now + at);
+      g.gain.exponentialRampToValueAtTime(vol, now + at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + at + len);
+      o.connect(g); g.connect(out);
+      o.start(now + at); o.stop(now + at + len + 0.03);
+    }
+    voice = { gain: out };
+  } catch (e) { /* no sound is better than a broken tap */ }
+}
+// Android: navigator.vibrate. iPhone (iOS 17.4 and later, Safari): there is no vibrate call, but switching a
+// checkbox that has the "switch" attribute gives a light tap. The hidden one is in index.html.
+function buzz(kind) {
+  try {
+    if (navigator.vibrate) { navigator.vibrate(BUZZ[kind] || 12); return; }
+    const el = document.querySelector('.hap');
+    if (el) el.click();
+  } catch (e) { /* ignore */ }
+}
+// kind: 'done', 'tick', 'slip' or '' (silent). Called only from a tap, never from a render or a sync.
+function feel(kind) {
+  if (!kind) return;
+  if (fx.sound) playTone(kind);
+  if (fx.vibrate) buzz(kind);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audio) dropAudio(); });
+
 // ---------------------------------------------------------------- home screen
 const cellClass = i => i.state === 'done' || i.state === 'clean' ? 'on' : i.state === 'partial' ? (i.level >= 2 ? 'p2' : 'p1') : i.state === 'slip' ? 'slip' : i.state === 'pre' ? 'pre' : i.state === 'skip' ? 'skip' : '';
 
@@ -138,12 +211,17 @@ function render() {
 function tapToday(h) {
   const k = key(today()), i = DM.dayInfo(h, k);
   if (i.state === 'pre') return;
+  let kind = '';   // what the tap sounds like: 'done', 'tick' (a count below its goal), 'slip', or nothing
   if (h.kind === 'build' && h.track === 'count') {
     if (h.tap === 'total' || i.done) { show({ v: 'count', id: h.id, key: k, focus: h.tap === 'total' ? '#cv' : null }); return; }
-    DM.addOne(h, k);
-  } else DM.toggleDay(h, k);
+    if (DM.addOne(h, k)) kind = DM.dayInfo(h, k).done ? 'done' : 'tick';
+  } else {
+    DM.toggleDay(h, k);
+    const a = DM.dayInfo(h, k);
+    kind = h.kind === 'quit' ? (a.state === 'slip' ? 'slip' : '') : (a.done ? 'done' : '');
+  }
   save(); render();
-  if (navigator.vibrate) navigator.vibrate(12);
+  feel(kind);
 }
 
 $('#list').onclick = e => {
@@ -657,6 +735,13 @@ function vBackup() {
     <p class="mute">Get a phone notification for habits you haven’t done yet.</p>
     <p class="mute" id="dsum">${dailySummary()}</p>
     <button class="btn" id="rems" style="width:100%">Reminders</button>
+    <h3>Sounds and vibration</h3>
+    <p class="mute">A short sound or buzz when you tap a habit’s round button on the home screen. These two settings are for this device only.</p>
+    <span class="mute" id="snl">Sound</span>
+    <div class="seg" role="group" aria-labelledby="snl"><button type="button" id="s-off">Off</button><button type="button" id="s-on">On</button></div>
+    <span class="mute" id="vbl">Vibrate</span>
+    <div class="seg" role="group" aria-labelledby="vbl"><button type="button" id="v-off">Off</button><button type="button" id="v-on">On</button></div>
+    <p class="mute hint">Sound is muted while the phone is on silent. Vibration may not work on every iPhone.</p>
     <h3>Backup file</h3>
     <p class="mute">Your habits are stored on this device. Export a copy now and then.</p>
     <div class="row"><button class="btn" id="exp">Export</button><button class="btn" id="imp">Restore</button></div>
@@ -664,6 +749,15 @@ function vBackup() {
   closeBtn();
   renderSyncStatus();
   $('#rems').onclick = () => show({ v: 'reminders' });
+  const paintFx = () => ['sound', 'vibrate'].forEach(n => {
+    const p = n[0];
+    $('#' + p + '-on').setAttribute('aria-pressed', fx[n]); $('#' + p + '-off').setAttribute('aria-pressed', !fx[n]);
+  });
+  paintFx();
+  // Switching one on gives a sample, so you can tell at once whether it works on this phone.
+  const setFx = (n, on) => { if (fx[n] === on) return; fxSet(n, on); paintFx(); if (on) { if (n === 'sound') playTone('done'); else buzz('done'); } };
+  $('#s-on').onclick = () => setFx('sound', true);  $('#s-off').onclick = () => setFx('sound', false);
+  $('#v-on').onclick = () => setFx('vibrate', true); $('#v-off').onclick = () => setFx('vibrate', false);
   $('#imp').onclick = () => $('#file').click();
   $('#exp').onclick = exportBackup;
   if (on) {

@@ -10,7 +10,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Daymark">
-<meta name="daymark-build" content="1.5.1">
+<meta name="daymark-build" content="1.5.2">
 <meta name="theme-color" content="#f5f2ea" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#14181a" media="(prefers-color-scheme: dark)">
 <style>
@@ -85,6 +85,7 @@ small,.mute{color:var(--mute);font-size:13px}
 input[type=text],input[type=password],input[type=date],input[type=time],textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;margin:6px 0 12px}
 textarea{resize:vertical;min-height:120px;margin-bottom:4px}
 .desc-in{min-height:64px;margin-bottom:2px}.dcount{display:block;text-align:right;margin-bottom:12px}
+.hap{position:fixed;left:0;top:0;width:1px;height:1px;overflow:hidden;opacity:0;pointer-events:none}
 .desc{margin:-6px 0 8px;line-height:1.4;overflow-wrap:anywhere}
 .swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin:8px 0 16px}
 .swatches button{aspect-ratio:1;border-radius:50%;background:var(--c)}
@@ -125,10 +126,11 @@ textarea{resize:vertical;min-height:120px;margin-bottom:4px}
   <div id="empty" hidden><h2 id="emptyh">No habits yet</h2><p class="mute" id="emptyp">Add one and fill in your first square today.</p></div>
   <button id="archrow" class="archrow" hidden></button>
 </div>
+<label class="hap" aria-hidden="true"><input type="checkbox" switch tabindex="-1"></label>
 <div id="overlay" hidden><div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"></div></div>
 <input type="file" id="file" accept=".json,application/json" hidden>
-<script src="data.js?v=1.5.1"></script>
-<script src="sync.js?v=1.5.1"></script>
-<script src="app.js?v=1.5.1"></script>
+<script src="data.js?v=1.5.2"></script>
+<script src="sync.js?v=1.5.2"></script>
+<script src="app.js?v=1.5.2"></script>
 </body>
 </html>
